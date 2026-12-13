@@ -1,1185 +1,888 @@
 <!DOCTYPE html>
 <html lang="zh-TW">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>諮詢人員表現總覽與每日預約分析</title>
-    <!-- SheetJS 用於解析 Excel -->
-    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-    <style>
-        :root {
-            --bg-color: #F8F3F3;
-            --card-bg: #FFFFFF;
-            --primary-morandi: #9D6B6B;
-            --primary-morandi-light: #F6EDED;
-            --secondary-morandi: #C89F9F;
-            --accent-dark: #634343;
-            --text-dark: #3E3030;
-            --text-muted: #8C7B7B;
-            --border-color: #EADCDC;
-            --cancel-color: #A37F7F;
-            --cancel-bg: #F0ECEC;
-
-            /* 三大關鍵指標色彩 */
-            --color-actual: #1862AC;      /* 實際預約：沉穩湛藍 */
-            --color-arrived: #15803D;     /* 實際到店：翠綠 */
-            --color-rate: #B45309;        /* 到店率：琥珀暖橘 */
-
-            --badge-good: #DE5347;
-            --badge-target: #3CA577;
-            --badge-low: #E28834;
-            --badge-champion: #D4A017;
-            --shadow: 0 4px 14px rgba(99, 67, 67, 0.07);
-        }
-
-        * { box-sizing: border-box; margin: 0; padding: 0; }
-
-        body {
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang TC", "Microsoft JhengHei", sans-serif;
-            background-color: var(--bg-color);
-            color: var(--text-dark);
-            padding: 24px;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-        }
-
-        .main-wrapper {
-            width: 100%;
-            max-width: 1320px;
-        }
-
-        /* 頂部操作列 */
-        .top-action-bar {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            flex-wrap: wrap;
-            gap: 12px;
-            margin-bottom: 20px;
-            background: white;
-            padding: 12px 20px;
-            border-radius: 12px;
-            box-shadow: var(--shadow);
-            border: 1px solid var(--border-color);
-        }
-
-        .upload-btn {
-            background-color: var(--secondary-morandi);
-            color: white;
-            padding: 8px 18px;
-            border-radius: 8px;
-            cursor: pointer;
-            font-weight: 600;
-            font-size: 0.9rem;
-            transition: 0.2s;
-            display: inline-flex;
-            align-items: center;
-            gap: 6px;
-        }
-
-        .upload-btn:hover { background-color: var(--primary-morandi); }
-        #excelFileInput { display: none; }
-
-        /* 表現總覽卡片外框 */
-        .overview-section {
-            background: white;
-            border-radius: 16px;
-            padding: 24px;
-            box-shadow: var(--shadow);
-            border: 1px solid var(--border-color);
-            margin-bottom: 30px;
-        }
-
-        .overview-header {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            flex-wrap: wrap;
-            gap: 16px;
-            margin-bottom: 20px;
-            padding-bottom: 16px;
-            border-bottom: 1px solid var(--border-color);
-        }
-
-        .overview-title-group {
-            display: flex;
-            align-items: center;
-            flex-wrap: wrap;
-            gap: 14px;
-        }
-
-        .overview-title {
-            font-size: 1.35rem;
-            font-weight: 700;
-            color: var(--accent-dark);
-            display: flex;
-            align-items: center;
-            gap: 8px;
-        }
-
-        /* 區間總統計徽章 */
-        .range-overall-badge {
-            background: var(--primary-morandi-light);
-            border: 1px solid var(--secondary-morandi);
-            color: var(--accent-dark);
-            padding: 7px 18px;
-            border-radius: 20px;
-            font-size: 0.95rem;
-            font-weight: 500;
-            display: inline-flex;
-            align-items: center;
-            gap: 6px;
-            flex-wrap: wrap;
-        }
-
-        /* 指標字體加粗放大設定 */
-        .val-actual {
-            color: var(--color-actual);
-            font-size: 1.08em;
-            font-weight: 700;
-        }
-
-        .val-arrived {
-            color: var(--color-arrived);
-            font-size: 1.08em;
-            font-weight: 700;
-        }
-
-        .val-rate {
-            color: var(--color-rate);
-            font-size: 1.08em;
-            font-weight: 700;
-        }
-
-        .val-cancel {
-            color: var(--cancel-color);
-            font-weight: 500;
-        }
-
-        /* 日期區間過濾列 */
-        .filter-group {
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            flex-wrap: wrap;
-            font-size: 0.9rem;
-            color: var(--text-dark);
-        }
-
-        .filter-group input[type="date"] {
-            padding: 5px 10px;
-            border: 1px solid var(--border-color);
-            border-radius: 6px;
-            font-family: inherit;
-            color: var(--text-dark);
-            background: #FAFAFA;
-            outline: none;
-        }
-
-        .btn-filter {
-            background-color: var(--primary-morandi);
-            color: white;
-            border: none;
-            padding: 6px 16px;
-            border-radius: 6px;
-            cursor: pointer;
-            font-size: 0.88rem;
-            transition: 0.2s;
-        }
-
-        .btn-filter:hover { background-color: var(--accent-dark); }
-
-        .btn-clear {
-            background-color: transparent;
-            color: var(--text-muted);
-            border: 1px solid var(--border-color);
-            padding: 6px 14px;
-            border-radius: 6px;
-            cursor: pointer;
-            font-size: 0.88rem;
-            transition: 0.2s;
-        }
-
-        .btn-clear:hover { background-color: #F0ECEC; }
-
-        /* ================= 簡潔人員表現數據總表樣式 ================= */
-        .simple-table-wrapper {
-            width: 100%;
-            overflow-x: auto;
-            margin-bottom: 24px;
-            border: 1px solid var(--border-color);
-            border-radius: 10px;
-            background: white;
-        }
-
-        .simple-stats-table {
-            width: 100%;
-            border-collapse: collapse;
-            font-size: 0.9rem;
-            text-align: center;
-            white-space: nowrap;
-        }
-
-        .simple-stats-table thead {
-            background-color: #F7EFEF;
-            color: var(--accent-dark);
-            border-bottom: 2px solid var(--secondary-morandi);
-        }
-
-        .simple-stats-table th {
-            padding: 10px 14px;
-            font-weight: 700;
-            font-size: 0.92rem;
-            letter-spacing: 0.5px;
-        }
-
-        .simple-stats-table th:first-child,
-        .simple-stats-table td:first-child {
-            text-align: left;
-            padding-left: 20px;
-        }
-
-        .simple-stats-table tbody tr {
-            border-bottom: 1px solid #F2E8E8;
-            transition: background 0.15s;
-        }
-
-        .simple-stats-table tbody tr:hover {
-            background-color: #FAF4F4;
-        }
-
-        .simple-stats-table td {
-            padding: 10px 14px;
-            color: var(--text-dark);
-        }
-
-        .simple-stats-table tfoot {
-            background-color: #F9F2F2;
-            border-top: 2px solid var(--secondary-morandi);
-            font-weight: 700;
-        }
-
-        .simple-stats-table tfoot td {
-            padding: 11px 14px;
-            color: var(--accent-dark);
-        }
-
-        /* 人員總覽格狀卡片 */
-        .consultant-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fill, minmax(235px, 1fr));
-            gap: 16px;
-        }
-
-        .consultant-card {
-            background: #FFFFFF;
-            border: 1px solid var(--border-color);
-            border-radius: 12px;
-            padding: 16px 14px;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            transition: all 0.2s ease;
-        }
-
-        .consultant-card:hover {
-            transform: translateY(-2px);
-            box-shadow: 0 6px 16px rgba(157, 107, 107, 0.15);
-            border-color: var(--secondary-morandi);
-        }
-
-        .card-person-name {
-            font-size: 1.08rem;
-            font-weight: 700;
-            color: var(--accent-dark);
-            margin-bottom: 8px;
-            display: flex;
-            align-items: center;
-            gap: 6px;
-        }
-
-        /* 卡片數據區塊：獨立跳行 */
-        .card-booking-box {
-            background: #FFFBFB;
-            border: 1px solid #EADEDE;
-            border-radius: 8px;
-            margin-bottom: 14px;
-            width: 100%;
-            text-align: center;
-            overflow: hidden;
-        }
-
-        .card-booking-header {
-            background-color: var(--primary-morandi);
-            color: white;
-            font-size: 0.92rem;
-            font-weight: 700;
-            padding: 6px 10px;
-            letter-spacing: 0.5px;
-        }
-
-        .card-booking-body {
-            padding: 8px 6px;
-            display: flex;
-            flex-direction: column;
-            gap: 5px;
-            font-size: 0.82rem;
-        }
-
-        .card-stat-line {
-            display: flex;
-            justify-content: center;
-            align-items: center;
-            gap: 8px;
-            flex-wrap: wrap;
-        }
-
-        .card-stats-list {
-            width: 100%;
-            display: flex;
-            flex-direction: column;
-            gap: 7px;
-            font-size: 0.83rem;
-        }
-
-        .stat-item {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            padding: 2px 4px;
-        }
-
-        .stat-label {
-            display: flex;
-            align-items: center;
-            gap: 5px;
-            color: var(--text-dark);
-        }
-
-        .stat-val {
-            font-weight: 600;
-            color: var(--text-dark);
-        }
-
-        /* 下方每日明細區塊 */
-        .daily-section-title {
-            font-size: 1.25rem;
-            font-weight: 700;
-            color: var(--accent-dark);
-            margin-bottom: 16px;
-            display: flex;
-            align-items: center;
-            gap: 8px;
-        }
-
-        .daily-container {
-            display: flex;
-            flex-direction: column;
-            gap: 14px;
-        }
-
-        .daily-card {
-            background: white;
-            border-radius: 12px;
-            padding: 16px 20px;
-            box-shadow: 0 2px 8px rgba(0,0,0,0.03);
-            border: 1px solid var(--border-color);
-            border-left: 5px solid var(--primary-morandi);
-        }
-
-        .daily-card.today-card {
-            border-left: 6px solid var(--accent-dark);
-            background: #FFFAF9;
-            box-shadow: 0 4px 16px rgba(157, 107, 107, 0.12);
-        }
-
-        .daily-header {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            flex-wrap: wrap;
-            gap: 10px;
-            padding-bottom: 10px;
-            border-bottom: 1px dashed var(--border-color);
-            margin-bottom: 12px;
-        }
-
-        .daily-date {
-            font-size: 1.15rem;
-            font-weight: 700;
-            color: var(--accent-dark);
-            display: flex;
-            align-items: center;
-            gap: 8px;
-        }
-
-        .today-pill {
-            background: var(--accent-dark);
-            color: white;
-            font-size: 0.72rem;
-            padding: 2px 7px;
-            border-radius: 4px;
-            font-weight: 500;
-        }
-
-        .daily-total-badge {
-            background: var(--primary-morandi-light);
-            color: var(--accent-dark);
-            padding: 6px 18px;
-            border-radius: 20px;
-            font-size: 0.92rem;
-            font-weight: 500;
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            flex-wrap: wrap;
-        }
-
-        /* 每日名單緊密排版 */
-        .daily-consultants-list {
-            display: flex;
-            flex-direction: column;
-            gap: 8px;
-        }
-
-        .daily-con-row {
-            display: flex;
-            align-items: flex-start;
-            gap: 14px;
-            background: #FDFBFB;
-            padding: 9px 12px;
-            border-radius: 8px;
-            border: 1px solid #F3EDED;
-        }
-
-        .con-info-column {
-            flex-shrink: 0;
-            display: flex;
-            flex-direction: column;
-            gap: 3px;
-            min-width: 250px;
-        }
-
-        .con-name-top {
-            font-size: 0.92rem;
-            font-weight: 700;
-            color: var(--accent-dark);
-            display: flex;
-            align-items: center;
-            gap: 6px;
-        }
-
-        .con-stats-line {
-            font-size: 0.82rem;
-            color: var(--text-dark);
-            display: flex;
-            align-items: center;
-            gap: 6px;
-            flex-wrap: wrap;
-        }
-
-        .customer-tags-flow {
-            flex: 1;
-            display: flex;
-            flex-wrap: wrap;
-            align-items: center;
-            gap: 6px;
-            padding-top: 2px;
-        }
-
-        .all-canceled-note {
-            font-size: 0.8rem;
-            color: #A37F7F;
-            background: #F7EFEF;
-            padding: 2px 8px;
-            border-radius: 6px;
-            margin-right: 4px;
-        }
-
-        /* 顧客按鈕標籤 */
-        .customer-btn {
-            background: white;
-            border: 1px solid var(--secondary-morandi);
-            padding: 3px 10px;
-            border-radius: 6px;
-            font-size: 0.82rem;
-            color: var(--text-dark);
-            cursor: pointer;
-            transition: all 0.15s ease;
-            box-shadow: 0 1px 2px rgba(0,0,0,0.02);
-            display: inline-flex;
-            align-items: center;
-            gap: 4px;
-        }
-
-        .customer-btn:hover {
-            background: var(--primary-morandi);
-            color: white;
-            border-color: var(--primary-morandi);
-        }
-
-        .icon-completed {
-            color: var(--color-arrived);
-            font-weight: 800;
-            font-size: 0.9rem;
-        }
-
-        .customer-btn:hover .icon-completed {
-            color: #A7F3D0;
-        }
-
-        /* 取消顧客標籤 */
-        .customer-btn.is-canceled {
-            background: var(--cancel-bg);
-            border: 1px dashed #D0BCBC;
-            color: #8C7575;
-            text-decoration: line-through;
-            opacity: 0.85;
-        }
-
-        .customer-btn.is-canceled:hover {
-            background: #E8DDDD;
-            color: #634343;
-            border-color: #B59C9C;
-            text-decoration: line-through;
-        }
-
-        /* 浮動置頂按鈕 */
-        .fab-scroll-top {
-            position: fixed;
-            right: 28px;
-            bottom: 28px;
-            width: 48px;
-            height: 48px;
-            border-radius: 50%;
-            background-color: var(--primary-morandi);
-            color: white;
-            border: none;
-            box-shadow: 0 4px 14px rgba(0,0,0,0.2);
-            cursor: pointer;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-size: 1.4rem;
-            transition: transform 0.2s, background-color 0.2s;
-            z-index: 99;
-        }
-
-        .fab-scroll-top:hover {
-            transform: scale(1.08);
-            background-color: var(--accent-dark);
-        }
-
-        /* 彈出視窗 Modal */
-        .modal-overlay {
-            display: none;
-            position: fixed;
-            top: 0; left: 0; width: 100%; height: 100%;
-            background: rgba(35, 20, 20, 0.45);
-            backdrop-filter: blur(3px);
-            z-index: 1000;
-            justify-content: center;
-            align-items: center;
-        }
-
-        .modal-box {
-            background: white;
-            width: 90%;
-            max-width: 500px;
-            border-radius: 14px;
-            box-shadow: 0 10px 30px rgba(0,0,0,0.15);
-            overflow: hidden;
-            animation: popUp 0.2s ease-out;
-        }
-
-        @keyframes popUp {
-            from { transform: translateY(12px); opacity: 0; }
-            to { transform: translateY(0); opacity: 1; }
-        }
-
-        .modal-header {
-            background: var(--primary-morandi);
-            color: white;
-            padding: 14px 20px;
-            font-size: 1.1rem;
-            font-weight: 600;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-        }
-
-        .close-btn {
-            cursor: pointer;
-            font-size: 1.5rem;
-            line-height: 1;
-        }
-
-        .modal-body {
-            padding: 18px 22px;
-            max-height: 75vh;
-            overflow-y: auto;
-        }
-
-        .detail-row {
-            display: flex;
-            padding: 8px 0;
-            border-bottom: 1px solid #F6EFEF;
-            font-size: 0.9rem;
-            line-height: 1.4;
-        }
-
-        .detail-row:last-child { border-bottom: none; }
-
-        .detail-col-label {
-            width: 105px;
-            flex-shrink: 0;
-            color: var(--accent-dark);
-            font-weight: 600;
-        }
-
-        .detail-col-val {
-            flex: 1;
-            color: var(--text-dark);
-            word-break: break-all;
-        }
-    </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>諮詢預約率・到店率分析</title>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<style>
+:root{
+  --bg:#F8F3F3;--card:#fff;--p:#9D6B6B;--pl:#F6EDED;--s:#C89F9F;--dark:#634343;--text:#3E3030;
+  --muted:#8C7B7B;--line:#EADCDC;--blue:#1862AC;--green:#15803D;--amber:#B45309;--red:#B83A2E;
+  --cancel:#A37F7F;--shadow:0 4px 14px rgba(99,67,67,.07);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang TC","Microsoft JhengHei",sans-serif;background:var(--bg);color:var(--text);padding:20px;font-size:15px}
+.wrap{max-width:1360px;margin:0 auto}
+[hidden]{display:none!important}
+a{color:inherit}
+button{font-family:inherit;cursor:pointer}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);padding:20px;margin-bottom:20px}
+.card h2{font-size:1.15rem;color:var(--dark);margin-bottom:14px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.card h2 small{font-size:.8rem;font-weight:400;color:var(--muted)}
+/* top bar */
+.topbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px 18px;box-shadow:var(--shadow);margin-bottom:16px}
+.topbar .brand{font-weight:700;color:var(--dark);font-size:1.1rem;margin-right:auto}
+.btn{background:var(--s);color:#fff;border:none;border-radius:8px;padding:8px 16px;font-weight:600;font-size:.9rem;display:inline-flex;align-items:center;gap:6px;text-decoration:none;transition:.15s}
+.btn:hover{background:var(--p)}
+.btn.ghost{background:#fff;color:var(--dark);border:1px solid var(--line)}
+.btn.ghost:hover{background:var(--pl)}
+.btn.sm{padding:5px 11px;font-size:.82rem;font-weight:500}
+.btn.danger{background:#fff;color:var(--red);border:1px solid #E8C5C0}
+.topbar select,.ctrl select,.ctrl input[type=date],.ctrl input[type=month],input[type=text],input[type=password],input[type=number],input[type=month]{padding:6px 10px;border:1px solid var(--line);border-radius:7px;font:inherit;background:#FCFAFA;color:var(--text)}
+.status{font-size:.88rem;color:var(--muted)}
+/* controls */
+.ctrl{display:flex;flex-wrap:wrap;gap:14px;align-items:center;font-size:.9rem}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button{border:none;background:#fff;padding:6px 16px;font-size:.88rem;color:var(--muted)}
+.seg button.on{background:var(--p);color:#fff}
+.ctrl label.chk{display:inline-flex;gap:6px;align-items:center;color:var(--muted)}
+/* warnings */
+.warn{background:#FFF7E8;border:1px solid #F0D9A8;color:#7A5410;border-radius:10px;padding:10px 14px;margin-bottom:14px;font-size:.88rem;line-height:1.6}
+.warn b{color:#5E3F08}
+/* KPI */
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
+.kpi{border:1px solid var(--line);border-radius:12px;padding:16px 18px;background:var(--pl)}
+.kpi .lb{font-size:.85rem;color:var(--muted);margin-bottom:4px}
+.kpi .big{font-size:2.3rem;font-weight:800;line-height:1.1}
+.kpi .sub{font-size:.82rem;color:var(--muted);margin-top:6px;line-height:1.55}
+.kpi.book .big{color:var(--blue)}
+.kpi.arr .big{color:var(--green)}
+.kpi.meta .big{color:var(--dark);font-size:1.6rem}
+.g{color:var(--green)}.a{color:var(--amber)}.r{color:var(--red)}.n{color:var(--muted)}
+/* tables */
+.tw{overflow-x:auto}
+table.t{width:100%;border-collapse:collapse;font-size:.9rem;min-width:860px}
+table.t th{background:var(--pl);color:var(--dark);font-weight:600;padding:9px 10px;text-align:center;border-bottom:2px solid var(--line);white-space:nowrap;position:sticky;top:0}
+table.t td{padding:9px 10px;border-bottom:1px solid var(--line);text-align:center}
+table.t td:first-child,table.t th:first-child{text-align:left}
+table.t tr:hover td{background:#FDF9F9}
+table.t tfoot td{font-weight:700;background:var(--pl);border-top:2px solid var(--line)}
+.bar{height:8px;border-radius:4px;background:#EFE6E6;overflow:hidden;min-width:70px;margin-top:4px}
+.bar i{display:block;height:100%;background:var(--blue);border-radius:4px}
+.bar i.g{background:#2E9D62}.bar i.a{background:#E0A030}.bar i.r{background:#D8665A}
+.pill{display:inline-block;padding:1px 9px;border-radius:10px;font-size:.78rem;background:#EFE6E6;color:var(--dark)}
+.bold{font-weight:700}
+/* daily */
+.dtool{display:flex;gap:8px;margin-bottom:12px}
+details.day{border:1px solid var(--line);border-radius:12px;margin-bottom:10px;background:#fff;overflow:hidden}
+details.day.today{border-color:var(--p);box-shadow:0 0 0 2px #F0DCDC}
+details.day>summary{list-style:none;cursor:pointer;display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;padding:11px 16px;background:var(--pl)}
+details.day>summary::-webkit-details-marker{display:none}
+details.day>summary::before{content:"▸";color:var(--p)}
+details.day[open]>summary::before{content:"▾"}
+.dd{font-weight:700;color:var(--dark);min-width:110px}
+.dm{font-size:.86rem;color:var(--text)}
+.dm b{font-weight:700}
+.prow{display:grid;grid-template-columns:190px 92px 130px 90px 1fr;gap:6px 12px;align-items:start;padding:10px 16px;border-top:1px solid var(--line)}
+.prow .nm{font-weight:700;color:var(--dark)}
+.prow .nm small{display:block;font-weight:400;color:var(--muted);font-size:.78rem}
+.badge{display:inline-block;padding:2px 10px;border-radius:12px;font-size:.8rem;font-weight:600}
+.b-over{background:#FDE7E3;color:#B8321F}.b-met{background:#DDF3E7;color:#1B7A4B}.b-warn{background:#FFF0D6;color:#A8620B}.b-off{background:#ECE8E8;color:#8C7B7B}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{border:1px solid var(--line);background:#fff;border-radius:7px;padding:3px 10px;font-size:.84rem;color:var(--text)}
+.chip:hover{background:var(--pl)}
+.chip.done{border-color:#9FD3B4;background:#F1FAF4}
+.chip.cx{color:var(--cancel);text-decoration:line-through;background:#F5F1F1}
+.offline{padding:8px 16px;font-size:.84rem;color:var(--muted);border-top:1px solid var(--line)}
+.champ{color:#D4A017}
+.empty{padding:44px 20px;text-align:center;color:var(--muted)}
+/* modal */
+.overlay{position:fixed;inset:0;background:rgba(60,40,40,.45);display:none;align-items:center;justify-content:center;z-index:50;padding:16px}
+.overlay.show{display:flex}
+.mbox{background:#fff;border-radius:14px;max-width:560px;width:100%;max-height:90vh;overflow:auto;box-shadow:0 12px 40px rgba(0,0,0,.25)}
+.mbox.wide{max-width:min(1280px,96vw)}
+.mhead{display:flex;justify-content:space-between;align-items:center;padding:14px 20px;background:var(--p);color:#fff;font-weight:700;position:sticky;top:0;z-index:2}
+.mhead .x{cursor:pointer;font-size:1.5rem;line-height:1}
+.mbody{padding:16px 20px}
+.drow{display:flex;gap:12px;padding:7px 0;border-bottom:1px dashed var(--line)}
+.drow .l{width:92px;color:var(--muted);flex-shrink:0}
+.drow .v{flex:1;word-break:break-all;white-space:pre-wrap}
+/* admin */
+.tabs{display:flex;gap:6px;margin-bottom:16px;border-bottom:2px solid var(--line)}
+.tabs button{border:none;background:none;padding:10px 20px;font-size:.95rem;color:var(--muted);border-bottom:3px solid transparent;margin-bottom:-2px}
+.tabs button.on{color:var(--dark);font-weight:700;border-color:var(--p)}
+.gate{max-width:360px;margin:60px auto;text-align:center}
+.gate input{width:100%;margin:14px 0;text-align:center;font-size:1.2rem;letter-spacing:.3em}
+table.cfg input[type=number]{width:74px;text-align:center}
+.ok{color:var(--green);font-weight:800;font-size:1.3rem}
+.no{color:#C9BDBD;font-size:1.3rem}
+.thumb{height:46px;border-radius:6px;border:1px solid var(--line);cursor:zoom-in;vertical-align:middle}
+.hint{font-size:.84rem;color:var(--muted);line-height:1.7}
+.mode-tag{font-size:.78rem;padding:2px 10px;border-radius:10px;background:#EFE6E6;color:var(--dark)}
+.mode-tag.cloud{background:#DDF3E7;color:#1B7A4B}
+/* editor */
+.edgrid{border-collapse:collapse;font-size:.8rem}
+.edgrid th,.edgrid td{border:1px solid var(--line);text-align:center;padding:0}
+.edgrid th{background:var(--pl);min-width:30px;padding:3px 0;font-weight:600}
+.edgrid th.wk{background:#F8DDDD;color:#B8321F}
+.edgrid .nmc{position:sticky;left:0;background:#fff;min-width:210px;text-align:left;padding:4px 8px;z-index:1}
+.edgrid .nmc input{width:92px;padding:3px 6px;font-size:.8rem}
+.edgrid td.c{cursor:pointer;height:28px;user-select:none;color:#7B4A97}
+.edgrid td.c.off{color:#C0392B;background:#FFF5F5;font-size:.72rem}
+.edgrid td.c.sun{background:#FBE3E3}
+.edgrid td.c.void{background:#EEE;cursor:default;color:#BBB}
+.edtop{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-start;margin-bottom:14px}
+.edimg{max-height:38vh;max-width:100%;border:1px solid var(--line);border-radius:8px;cursor:zoom-in}
+#imgModal{z-index:60}
+.th{display:inline-block;position:relative;margin:2px 6px 2px 0}
+.th .x{position:absolute;top:-6px;right:-6px;width:18px;height:18px;border-radius:50%;border:none;background:#B83A2E;color:#fff;font-size:12px;line-height:18px;padding:0}
+.alert{border-radius:10px;padding:11px 16px;margin-bottom:14px;font-size:.9rem;line-height:1.7}
+.alert.warn2{background:#FFF7E8;border:1px solid #F0D9A8;color:#7A5410}
+.alert.err{background:#FDECEA;border:1px solid #F0B7B0;color:#8E2A1F}
+.ctrl .lbl{color:var(--muted)}
+#toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);background:#3E3030;color:#fff;padding:10px 22px;border-radius:10px;font-size:.9rem;opacity:0;pointer-events:none;transition:.25s;z-index:99}
+#toast.show{opacity:1}
+.fab{position:fixed;right:20px;bottom:24px;width:42px;height:42px;border-radius:50%;border:none;background:var(--p);color:#fff;font-size:1.2rem;box-shadow:var(--shadow)}
+@media(max-width:820px){.prow{grid-template-columns:1fr 1fr}.prow .chips{grid-column:1/-1}body{padding:10px}}
+</style>
 </head>
 <body>
+<div class="wrap">
 
-<div class="main-wrapper">
-    <!-- 頂端操作資訊列 -->
-    <div class="top-action-bar">
-        <label class="upload-btn">
-            📂 上傳 / 切換 Excel 檔案
-            <input type="file" id="excelFileInput" accept=".xlsx, .xls, .csv">
-        </label>
-        <div id="fileStatusText" style="font-size:0.9rem; color:var(--text-muted);">
-            正在讀取預約資料...
-        </div>
-    </div>
-
-    <!-- 上方：所有諮詢人員表現總覽 -->
-    <section class="overview-section">
-        <div class="overview-header">
-            <div class="overview-title-group">
-                <div class="overview-title">
-                    <span>🎗</span> 所有諮詢人員表現總覽
-                </div>
-                <!-- 格式：總預約 XX (實際預約 XX + 取消預約 X) 實際到店 XX 到店率: XX% -->
-                <div class="range-overall-badge" id="rangeSummaryBadge">
-                    總預約 0 (實際預約 0 + 取消預約 0) 實際到店 0 到店率: 0%
-                </div>
-            </div>
-
-            <div class="filter-group">
-                <span>📅 日期區間：</span>
-                <input type="date" id="filterStartDate">
-                <span>至</span>
-                <input type="date" id="filterEndDate">
-                <button class="btn-filter" onclick="applyDateFilter()">套用</button>
-                <button class="btn-clear" onclick="resetDateFilter()">清除</button>
-            </div>
-        </div>
-
-        <!-- 最上方簡潔人員數據表現總表 -->
-        <div class="simple-table-wrapper">
-            <table class="simple-stats-table">
-                <thead>
-                    <tr>
-                        <th>預約人員</th>
-                        <th>總預約數</th>
-                        <th>實際預約</th>
-                        <th>取消預約</th>
-                        <th>實際到店</th>
-                        <th>到店率</th>
-                    </tr>
-                </thead>
-                <tbody id="simpleTableBody">
-                    <!-- 動態填入人員統計資料 -->
-                </tbody>
-                <tfoot id="simpleTableFoot">
-                    <!-- 動態填入合計列 -->
-                </tfoot>
-            </table>
-        </div>
-
-        <!-- 人員表現卡片列表 (評定次數) -->
-        <div class="consultant-grid" id="consultantOverviewGrid">
-            <!-- 動態生成諮詢師表現卡片 -->
-        </div>
-    </section>
-
-    <!-- 下方：每日預約細項清單 -->
-    <div class="daily-section-title">
-        <span>📋</span> 每日預約名單與細項分析
-    </div>
-
-    <div class="daily-container" id="dailyListContainer">
-        <!-- 動態生成每日列表區塊 -->
-    </div>
+<!-- ============ 分析頁 ============ -->
+<div id="viewMain">
+  <div class="topbar">
+    <div class="brand">📊 諮詢預約率・到店率分析</div>
+    <label class="btn">📂 上傳預約明細 Excel<input type="file" id="fileInput" accept=".xlsx,.xls,.csv" hidden></label>
+    <select id="storeSel" title="分店"></select>
+    <span class="status" id="fileStatus">請先上傳預約明細表</span>
+    <span class="mode-tag" id="storageTagMain"></span>
+    <button type="button" class="btn ghost" id="goAdmin">⚙ 管理</button>
+  </div>
+  <div id="mainBody"></div>
 </div>
 
-<!-- 浮動置頂按鈕 -->
-<button class="fab-scroll-top" onclick="window.scrollTo({top: 0, behavior: 'smooth'})" title="回頂部">↑</button>
-
-<!-- 顧客詳情彈跳視窗 (A, B, C, G, H, J, M, N, O, P) -->
-<div class="modal-overlay" id="customerModal">
-    <div class="modal-box">
-        <div class="modal-header">
-            <span id="modalCustomerName">顧客預約詳情</span>
-            <span class="close-btn" onclick="closeModal()">×</span>
-        </div>
-        <div class="modal-body" id="modalCustomerDetails">
-            <!-- 彈窗內容 -->
-        </div>
-    </div>
+<!-- ============ 管理頁 ============ -->
+<div id="viewAdmin" hidden>
+  <div class="topbar">
+    <div class="brand">⚙ 管理後台</div>
+    <span class="mode-tag" id="storageTag"></span>
+    <button type="button" class="btn ghost sm" id="testConn">測試儲存連線</button>
+    <button type="button" class="btn ghost" id="goMain">← 回到分析頁</button>
+  </div>
+  <div id="storageWarn"></div>
+  <div id="adminBody"></div>
 </div>
+
+</div>
+
+<!-- 顧客詳情 -->
+<div class="overlay" id="custModal"><div class="mbox">
+  <div class="mhead"><span id="cmTitle"></span><span class="x" data-close>×</span></div>
+  <div class="mbody" id="cmBody"></div>
+</div></div>
+<!-- 截圖檢視 -->
+<div class="overlay" id="imgModal"><div class="mbox wide">
+  <div class="mhead"><span id="imTitle"></span><span class="x" data-close>×</span></div>
+  <div class="mbody" style="text-align:center"><img id="imImg" style="max-width:100%"></div>
+</div></div>
+<!-- 班表編輯 -->
+<div class="overlay" id="edModal"><div class="mbox wide">
+  <div class="mhead"><span id="edTitle"></span><span class="x" data-close>×</span></div>
+  <div class="mbody" id="edBody"></div>
+</div></div>
+<button class="fab" onclick="window.scrollTo({top:0,behavior:'smooth'})" title="回頂部">↑</button>
+<div id="toast"></div>
 
 <script>
-    let allAppointments = []; 
-    const today = new Date();
-    const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+'use strict';
+/* =====================================================================
+ * 設定區
+ * ===================================================================== */
+const STORES = ['台北仁愛','桃園中正','新竹光明','台中向上','台中崇德','高雄巨蛋'];
+const TITLES = ['店副理','業務副理','諮詢主任','諮詢師','醫美師','護理諮詢主任'];
+const DEFAULT_TARGET = 4;          // 尚未設定時的暫代門檻（請到管理頁調整）
+const FIREBASE_CONFIG = {          // 多人共用：資料存在 Firebase（專案 megaia-medical-dashboard，集合 apptRateTool）
+  apiKey: "AIzaSyDZkZCIk5UWBd-UnHmMCXr1BqTYZPZCkgA",
+  authDomain: "megaia-medical-dashboard.firebaseapp.com",
+  projectId: "megaia-medical-dashboard",
+  storageBucket: "megaia-medical-dashboard.firebasestorage.app",
+  messagingSenderId: "740007881577",
+  appId: "1:740007881577:web:9e3d78678b484ddead6bf8"
+};
+// 由班表截圖辨識出的內建班表（管理頁未儲存過該店該月時，作為預設）
+const SEED_SCHEDULES = {"台北仁愛|2026-12": {"staff": [{"name": "蔡忻宸", "title": "店副理", "work": [0, 1, 1, 1, 0, 0, 1, 1, 1, 1, 1, 0, 0, 1, 1, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1]}, {"name": "莫婕寶", "title": "諮詢師", "work": [1, 1, 0, 1, 1, 0, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0]}, {"name": "黃怡甯", "title": "諮詢師", "work": [1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 1, 1, 0, 1, 1, 0, 1, 1, 1, 0, 1, 1, 0, 0]}, {"name": "王并忻", "title": "諮詢主任", "work": [0, 0, 1, 1, 1, 0, 1, 1, 1, 0, 0, 0, 0, 1, 1, 1, 1, 0, 1, 0, 1, 1, 1, 0, 1, 1, 0, 0, 1, 1, 1]}, {"name": "陸思穎", "title": "業務副理", "work": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 1, 1, 1, 0, 1, 1, 0, 0, 1, 1, 1, 1, 1, 0, 1, 0, 1, 1]}, {"name": "牟怡柔", "title": "醫美師", "work": [1, 1, 1, 0, 1, 0, 1, 1, 0, 1, 0, 0, 0, 1, 1, 0, 1, 1, 1, 0, 1, 1, 0, 1, 1, 1, 0, 0, 1, 1, 0]}, {"name": "柯亭妘", "title": "醫美師", "work": [0, 1, 1, 1, 1, 0, 0, 1, 1, 1, 1, 1, 0, 0, 1, 1, 0, 1, 0, 0, 0, 1, 1, 1, 1, 1, 0, 0, 1, 1, 1]}, {"name": "周雅慧", "title": "醫美師", "work": [1, 0, 0, 1, 1, 0, 1, 1, 1, 1, 1, 0, 0, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 0, 0, 1, 0, 1, 1, 1, 1]}, {"name": "溫智涵", "title": "醫美師", "work": [1, 0, 1, 1, 1, 0, 1, 0, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 0, 0, 1, 0, 1, 1, 0, 0]}, {"name": "李昕曄", "title": "醫美師", "work": [1, 1, 1, 0, 0, 0, 1, 1, 1, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 0, 0, 1, 1, 1, 0, 1, 0, 1, 1, 1, 0]}, {"name": "謝語珊", "title": "醫美師", "work": [1, 1, 1, 0, 1, 0, 1, 1, 1, 1, 0, 1, 0, 1, 1, 1, 1, 0, 0, 0, 1, 1, 1, 1, 0, 1, 0, 1, 1, 1, 0]}, {"name": "王薇雅", "title": "醫美師", "work": [1, 1, 1, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1, 1, 1, 1, 1, 0, 0, 0, 1, 1, 1, 1, 1, 0, 1, 1, 0, 1]}, {"name": "楊靜雯", "title": "諮詢師", "work": [1, 1, 0, 1, 1, 0, 1, 1, 1, 0, 1, 0, 0, 1, 1, 1, 1, 0, 0, 0, 1, 1, 1, 1, 1, 1, 0, 1, 0, 1, 1]}]}};
 
-    // 到店率計算函式：四捨五入到整數 %
-    function calculateRate(arrived, total) {
-        if (!total || total <= 0) return '0%';
-        return Math.round((arrived / total) * 100) + '%';
+/* =====================================================================
+ * 小工具
+ * ===================================================================== */
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pad = n => String(n).padStart(2,'0');
+const toUTC = s => Date.UTC(+s.slice(0,4), +s.slice(5,7)-1, +s.slice(8,10));
+const fromUTC = t => { const d = new Date(t); return `${d.getUTCFullYear()}-${pad(d.getUTCMonth()+1)}-${pad(d.getUTCDate())}`; };
+const addDays = (s,n) => fromUTC(toUTC(s) + n*864e5);
+const dow = s => new Date(toUTC(s)).getUTCDay();
+const WK = '日一二三四五六';
+const mmdd = s => `${s.slice(5,7)}/${s.slice(8,10)}`;
+const maxStr = (a,b) => a > b ? a : b;
+const minStr = (a,b) => a < b ? a : b;
+const monthDays = ym => new Date(+ym.slice(0,4), +ym.slice(5,7), 0).getDate();
+function todayStr(){ const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`; }
+function listDates(a,b){ const out=[]; for(let d=a; d<=b; d=addDays(d,1)) out.push(d); return out; }
+function pct(a,b){ return b > 0 ? (Math.round(a/b*1000)/10) + '%' : '—'; }
+function rcls(a,b){ if(!(b>0)) return 'n'; const r=a/b; return r>=1 ? 'g' : r>=.8 ? 'a' : 'r'; }
+function localDate(iso){ const d = new Date(iso); return isNaN(d) ? '' : `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`; }
+function toast(msg){ const t=$('#toast'); t.textContent=msg; t.classList.add('show'); clearTimeout(toast._t); toast._t=setTimeout(()=>t.classList.remove('show'),2600); }
+
+/* 各種日期格式 → YYYY-MM-DD（2026-12-01 / 2026/12/1 / Excel 序號 / Date / 民國年） */
+function normDate(v){
+  if(v instanceof Date && !isNaN(v)) return `${v.getFullYear()}-${pad(v.getMonth()+1)}-${pad(v.getDate())}`;
+  if(typeof v === 'number' && isFinite(v)){ const p = XLSX.SSF.parse_date_code(v); return p ? `${p.y}-${pad(p.m)}-${pad(p.d)}` : ''; }
+  const s = String(v ?? '').trim(); if(!s) return '';
+  let m = s.match(/(\d{4})\D+(\d{1,2})\D+(\d{1,2})/);
+  if(m) return `${m[1]}-${pad(+m[2])}-${pad(+m[3])}`;
+  m = s.match(/^(\d{2,3})[\/.\-](\d{1,2})[\/.\-](\d{1,2})$/);
+  if(m) return `${+m[1]+1911}-${pad(+m[2])}-${pad(+m[3])}`;
+  return '';
+}
+
+/* =====================================================================
+ * 儲存層：預設存瀏覽器 IndexedDB；填入 FIREBASE_CONFIG 後改存 Firestore（多人共用）
+ * ===================================================================== */
+const Storage = (() => {
+  let mode = 'local', fsdb = null, fsApi = null, idbP = null, initError = '';
+  const idb = () => idbP || (idbP = new Promise((res,rej) => {
+    const r = indexedDB.open('apptRateTool', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('kv');
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  }));
+  const tx = async (m, fn) => { const db = await idb(); return new Promise((res,rej) => {
+    const t = db.transaction('kv', m); const rq = fn(t.objectStore('kv'));
+    t.oncomplete = () => res(rq && rq.result); t.onerror = () => rej(t.error); }); };
+  const docId = k => encodeURIComponent(k);
+  return {
+    get mode(){ return mode; },
+    get initError(){ return initError; },
+    async test(){ await this.set('__test', {t: Date.now()}); const v = await this.get('__test'); return !!(v && v.t); },
+    async init(){
+      if(FIREBASE_CONFIG){
+        try{
+          const V='10.12.2';
+          const app = await import(`https://www.gstatic.com/firebasejs/${V}/firebase-app.js`);
+          fsApi = await import(`https://www.gstatic.com/firebasejs/${V}/firebase-firestore.js`);
+          fsdb = fsApi.getFirestore(app.initializeApp(FIREBASE_CONFIG));
+          mode = 'cloud';
+        }catch(e){ console.warn('Firebase 初始化失敗，改用本機儲存', e); initError = e.message || String(e); mode='local'; }
+      }
+      return mode;
+    },
+    async get(key){
+      if(mode==='cloud'){ const d = await fsApi.getDoc(fsApi.doc(fsdb,'apptRateTool',docId(key))); return d.exists() ? JSON.parse(d.data().v) : null; }
+      const v = await tx('readonly', s => s.get(key)); return v ?? null;
+    },
+    async set(key,val){
+      if(mode==='cloud'){ await fsApi.setDoc(fsApi.doc(fsdb,'apptRateTool',docId(key)), {v: JSON.stringify(val)}); return; }
+      await tx('readwrite', s => s.put(val,key));
+    },
+    async del(key){
+      if(mode==='cloud'){ await fsApi.deleteDoc(fsApi.doc(fsdb,'apptRateTool',docId(key))); return; }
+      await tx('readwrite', s => s.delete(key));
     }
+  };
+})();
 
-    function parseRows(rawRows) {
-        const rows = [];
-        rawRows.forEach(r => {
-            const date = (r['預約日期'] || r['I'] || '').toString().trim();
-            const consultant = (r['預約諮詢師'] || r['L'] || '未指定諮詢師').toString().trim();
-            const statusG = (r['預約狀況'] || r['G'] || '').toString().trim();
-            const statusH = (r['服務狀態'] || r['H'] || '').toString().trim();
+/* =====================================================================
+ * 狀態
+ * ===================================================================== */
+const S = {
+  rows: [], fileName: '', store: STORES[0], settings: null, sched: {},
+  mode: 'month', month: '', week: '', start: '', end: '', arrivedToToday: true,
+  span: null, weeks: [], months: [], chips: [],
+  adminOK: false, adminTab: 'targets', adminMonth: '', ed: null, imgs: {}, loadErr: ''
+};
+function defaultSettings(){
+  const t = {}; STORES.forEach(s => { t[s] = {}; TITLES.forEach(x => t[s][x] = DEFAULT_TARGET); });
+  return { targets: t, deputyNames: ['蔡忻宸'], password: '8888' };
+}
+async function loadSettings(){
+  const d = defaultSettings(), v = await Storage.get('settings');
+  if(v){
+    if(v.targets) STORES.forEach(s => TITLES.forEach(t => { const x = v.targets?.[s]?.[t]; if(typeof x === 'number') d.targets[s][t] = x; }));
+    if(Array.isArray(v.deputyNames)) d.deputyNames = v.deputyNames;
+    if(v.password) d.password = v.password;
+  }
+  S.settings = d;
+}
+const schedKey = (store,ym) => `sched|${store}|${ym}`;
+async function loadSched(store, ym){
+  const k = schedKey(store,ym);
+  if(!(k in S.sched)){ try{ S.sched[k] = await Storage.get(k); }catch(e){ console.error(e); S.loadErr = e.message || String(e); return null; } }
+  return S.sched[k];
+}
+/* 實際用於計算的班表：已儲存 > 內建（截圖辨識） > 無 */
+function effSched(store, ym){
+  const r = S.sched[schedKey(store,ym)];
+  if(r && r.staff && r.staff.length) return { staff: r.staff, seed: false };
+  const seed = SEED_SCHEDULES[`${store}|${ym}`];
+  return seed ? { staff: seed.staff, seed: true } : null;
+}
+const getThr = (store,title) => S.settings.targets?.[store]?.[title] ?? DEFAULT_TARGET;
+const isStoreAcct = n => STORES.some(s => n.includes(s)) || /店$/.test(n);   // 例如「台北仁愛店」這種店帳號
+const inScope = (name,title) => TITLES.includes(title) && (title !== '店副理' || S.settings.deputyNames.includes(name));
 
-            if (!date || date === '預約日期') return;
+/* =====================================================================
+ * Excel 解析（以表頭文字對欄位，找不到才用欄位字母順序）
+ * ===================================================================== */
+const COLS = {date:['預約日期',8],cons:['預約諮詢師',11],title:['職稱',12],g:['預約狀況',6],h:['服務狀態',7],
+  id:['客戶編號',0],phone:['客戶電話',1],name:['客戶姓名',2],member:['會員類型',3],time:['預約時間',9],
+  assist:['協助人員',13],doctor:['預約醫師',14],treat:['預約療程',15],note:['備註',16]};
+function parseWorkbook(buf){
+  const wb = XLSX.read(buf, {type:'array'});
+  const ws = wb.Sheets[wb.SheetNames[0]];
+  const aoa = XLSX.utils.sheet_to_json(ws, {header:1, defval:'', raw:true});
+  let hi = aoa.findIndex(r => r.some(c => String(c).trim() === '預約日期'));
+  const idx = {}; if(hi >= 0) aoa[hi].forEach((h,i) => { idx[String(h).trim()] = i; });
+  const col = k => { const [n,f] = COLS[k]; return n in idx ? idx[n] : f; };
+  const rows = []; let bad = 0;
+  aoa.slice(hi >= 0 ? hi+1 : 1).forEach(r => {
+    if(!r.some(c => String(c).trim() !== '')) return;
+    const date = normDate(r[col('date')]);
+    if(!date){ bad++; return; }
+    const val = k => String(r[col(k)] ?? '').trim();
+    const g = val('g'), h = val('h');
+    const canceled = g.includes('取消') || h.includes('取消');   // 取消單 = 無預約
+    rows.push({
+      date, consultant: val('cons') || '（未指定）', title: val('title'),
+      g, h, canceled, arrived: !canceled && h.includes('已完成'),
+      id: val('id'), phone: val('phone'), name: val('name'), member: val('member'), time: val('time'),
+      assist: val('assist'), doctor: val('doctor'), treat: val('treat'), note: val('note')
+    });
+  });
+  return { rows, bad };
+}
 
-            const isCanceled = statusG.includes('取消') || statusH.includes('取消');
-            const isCompleted = statusH.includes('已完成'); // 實際到店判定
+/* =====================================================================
+ * 核心計算
+ * ===================================================================== */
+function compute(store, start, end){
+  const dates = listDates(start, end);
+  const months = [...new Set(dates.map(d => d.slice(0,7)))];
+  const scheds = {}, missing = [], roster = new Map();
+  months.forEach(ym => {
+    const sc = effSched(store, ym);
+    if(!sc){ missing.push(ym); return; }
+    scheds[ym] = sc;
+    sc.staff.forEach(p => { if(inScope(p.name,p.title)) roster.set(p.name, {name:p.name, title:p.title}); });
+  });
+  const rows = S.rows.filter(r => r.date >= start && r.date <= end);
+  const byKey = new Map();
+  rows.forEach(r => { const k = r.consultant + '|' + r.date; if(!byKey.has(k)) byKey.set(k,[]); byKey.get(k).push(r); });
 
-            rows.push({
-                date: date,
-                consultant: consultant,
-                statusG: statusG,
-                statusH: statusH,
-                isCanceled: isCanceled,
-                isCompleted: isCompleted,
-                A: r['客戶編號'] || r['A'] || '',
-                B: r['客戶電話'] || r['B'] || '',
-                C: r['客戶姓名'] || r['C'] || '',
-                G: statusG,
-                H: statusH,
-                J: r['預約時間'] || r['J'] || '',
-                M: r['協助人員'] || r['M'] || '',
-                N: r['預約醫師'] || r['N'] || '',
-                O: r['預約療程'] || r['O'] || '',
-                P: r['備註'] || r['P'] || ''
-            });
-        });
-        return rows;
+  const today = todayStr(), limit = S.arrivedToToday;
+  const people = new Map();
+  roster.forEach(p => people.set(p.name, { name:p.name, title:p.title, thr:getThr(store,p.title),
+    workDays:0, target:0, valid:0, cancel:0, arrived:0, arrDen:0, champ:0, over:0, met:0, warn:0 }));
+
+  const sa = {valid:0,cancel:0,arrived:0,arrDen:0}, saDay = {};
+  rows.forEach(r => {                       // 店帳號（如「台北仁愛店」）：不列人員，但符合規則的預約仍計入整間店
+    if(roster.has(r.consultant) || !isStoreAcct(r.consultant)) return;
+    if(r.canceled){ sa.cancel++; return; }
+    const dd = saDay[r.date] || (saDay[r.date] = {valid:0,arrived:0});
+    dd.valid++; sa.valid++; if(r.arrived) dd.arrived++;
+    if(!limit || r.date <= today){ sa.arrDen++; if(r.arrived) sa.arrived++; }
+  });
+  const days = [];
+  dates.forEach(d => {
+    const ym = d.slice(0,7), di = +d.slice(8) - 1, sc = scheds[ym];
+    const entries = [], offList = [];
+    roster.forEach(rp => {
+      const rec = sc && sc.staff.find(x => x.name === rp.name && inScope(x.name,x.title));
+      if(!rec) return;                              // 該月不在班表 / 非計算職稱
+      const P = people.get(rp.name);
+      const working = rec.work[di] === 1;
+      const thr = getThr(store, rec.title);
+      const list = byKey.get(rp.name + '|' + d) || [];
+      const valid = list.filter(x => !x.canceled), cx = list.filter(x => x.canceled);
+      const arr = valid.filter(x => x.arrived).length;
+      P.valid += valid.length; P.cancel += cx.length;
+      const countArr = !limit || d <= today;
+      if(countArr){ P.arrDen += valid.length; P.arrived += arr; }
+      let status = null;
+      if(working){
+        P.workDays++; P.target += thr;
+        status = valid.length > thr ? 'over' : valid.length === thr ? 'met' : 'warn';
+        P['over' === status ? 'over' : 'met' === status ? 'met' : 'warn']++;
+      }
+      if(working || list.length) entries.push({ name:rp.name, title:rec.title, working, thr, valid, cx, arrived:arr, status, countArr });
+      else offList.push(rp.name);
+    });
+    const maxV = Math.max(0, ...entries.map(e => e.valid.length));
+    const champs = [];
+    entries.forEach(e => { if(maxV > 0 && e.valid.length === maxV){ e.champ = true; champs.push(e.name); people.get(e.name).champ++; } });
+    const outRows = rows.filter(r => r.date === d && !roster.has(r.consultant));
+    const storeRows = outRows.filter(r => isStoreAcct(r.consultant)), others = outRows.filter(r => !isStoreAcct(r.consultant));
+    const sd = saDay[d] || {valid:0,arrived:0};
+    const dv = entries.reduce((a,e) => a + e.valid.length, 0) + sd.valid;
+    if(entries.length || outRows.length){
+      days.push({ date:d, entries, offList, champs, others, storeRows,
+        valid: dv, cancel: entries.reduce((a,e) => a + e.cx.length, 0),
+        target: entries.reduce((a,e) => a + (e.working ? e.thr : 0), 0),
+        arrived: entries.reduce((a,e) => a + e.arrived, 0) + sd.arrived,
+        countArr: !limit || d <= today });
     }
+  });
 
-    function updateDashboard(startDate = null, endDate = null) {
-        const filteredRows = allAppointments.filter(item => {
-            if (startDate && item.date < startDate) return false;
-            if (endDate && item.date > endDate) return false;
-            return true;
-        });
+  const plist = [...people.values()];
+  const tot = plist.reduce((a,p) => { a.valid+=p.valid; a.target+=p.target; a.workDays+=p.workDays; a.cancel+=p.cancel; a.arrived+=p.arrived; a.arrDen+=p.arrDen; return a; },
+    {valid:0,target:0,workDays:0,cancel:0,arrived:0,arrDen:0});
+  tot.valid += sa.valid; tot.cancel += sa.cancel; tot.arrived += sa.arrived; tot.arrDen += sa.arrDen; tot.sa = sa;
+  const out = new Map();
+  rows.forEach(r => { if(!roster.has(r.consultant) && !isStoreAcct(r.consultant)){
+    const o = out.get(r.consultant) || {name:r.consultant, title:r.title, valid:0, cancel:0}; r.canceled ? o.cancel++ : o.valid++; out.set(r.consultant,o); } });
+  return { start, end, people: plist, tot, days, missing, outOfScope: [...out.values()].sort((a,b)=>b.valid-a.valid), hasSeed: months.some(m => scheds[m]?.seed) };
+}
 
-        let totalRangeValid = 0;
-        let totalRangeCancel = 0;
-        let totalRangeArrived = 0;
+/* =====================================================================
+ * 期間（月 / 週 / 自訂）
+ * ===================================================================== */
+function buildPeriods(){
+  const ds = S.rows.map(r => r.date).sort();
+  if(!ds.length){ S.span = null; S.weeks = []; S.months = []; return; }
+  const min = ds[0], max = ds[ds.length-1];
+  S.span = {min, max};
+  const cnt = {}; ds.forEach(d => { cnt[d.slice(0,7)] = (cnt[d.slice(0,7)]||0)+1; });
+  S.months = Object.keys(cnt).sort();
+  if(!S.months.includes(S.month)) S.month = S.months.sort((a,b)=>cnt[b]-cnt[a])[0], S.months.sort();
+  S.weeks = [];
+  let ws = addDays(min, -((dow(min)+6)%7)), n = 1;
+  while(ws <= max){
+    S.weeks.push({ id: ws, label: `第${n}週 ${mmdd(maxStr(ws,min))}–${mmdd(minStr(addDays(ws,6),max))}`, start: maxStr(ws,min), end: minStr(addDays(ws,6),max) });
+    ws = addDays(ws,7); n++;
+  }
+  if(!S.weeks.find(w => w.id === S.week)) S.week = S.weeks[0].id;
+  if(!S.start) S.start = min; if(!S.end) S.end = max;
+}
+function getRange(){
+  const {min,max} = S.span;
+  if(S.mode === 'month'){ const f = S.month+'-01', l = `${S.month}-${pad(monthDays(S.month))}`; return [maxStr(f,min), minStr(l,max)]; }
+  if(S.mode === 'week'){ const w = S.weeks.find(w => w.id === S.week) || S.weeks[0]; return [w.start, w.end]; }
+  return [S.start || min, S.end || max];
+}
+async function ensureScheds(){
+  if(!S.span) return;
+  const ms = new Set(); listDates(S.span.min, S.span.max).forEach(d => ms.add(d.slice(0,7)));
+  await Promise.all([...ms].map(m => loadSched(S.store, m)));
+}
 
-        // 1. 每日聚合
-        const dailyMap = {};
-        filteredRows.forEach(row => {
-            if (!dailyMap[row.date]) {
-                dailyMap[row.date] = {
-                    date: row.date,
-                    validCount: 0,
-                    cancelCount: 0,
-                    arrivedCount: 0,
-                    consultants: {}
-                };
-            }
+/* =====================================================================
+ * 分析頁渲染
+ * ===================================================================== */
+async function refresh(){
+  const body = $('#mainBody');
+  const sel = $('#storeSel');
+  sel.innerHTML = STORES.map(s => `<option ${s===S.store?'selected':''}>${s}</option>`).join('');
+  if(!S.rows.length){
+    $('#fileStatus').textContent = '請先上傳預約明細表';
+    body.innerHTML = `<div class="card empty"><p style="font-size:1.1rem;margin-bottom:8px">尚未匯入預約明細</p><p class="hint">點上方「上傳預約明細 Excel」，系統會依「預約諮詢師(L欄)」「職稱(M欄)」與該店班表，自動計算預約率與到店率。</p></div>`;
+    return;
+  }
+  await ensureScheds();
+  const [start,end] = getRange();
+  const R = compute(S.store, start, end);
+  S.chips = [];
+  body.innerHTML = controlsHtml() + warningsHtml(R) + summaryHtml(R) + weeklyHtml() + peopleHtml(R) + dailyHtml(R);
+  bindMain();
+}
+function controlsHtml(){
+  const m = S.months.map(x => `<option value="${x}" ${x===S.month?'selected':''}>${x.replace('-','年')}月</option>`).join('');
+  const w = S.weeks.map(x => `<option value="${x.id}" ${x.id===S.week?'selected':''}>${x.label}</option>`).join('');
+  return `<div class="card"><div class="ctrl">
+    <div class="seg" id="modeSeg">
+      <button data-m="month" class="${S.mode==='month'?'on':''}">整月</button>
+      <button data-m="week" class="${S.mode==='week'?'on':''}">每週</button>
+      <button data-m="custom" class="${S.mode==='custom'?'on':''}">自訂區間</button>
+    </div>
+    ${S.mode==='month' ? `<select id="monthSel">${m}</select>` : ''}
+    ${S.mode==='week' ? `<select id="weekSel">${w}</select>` : ''}
+    ${S.mode==='custom' ? `<span>📅</span><input type="date" id="cStart" value="${S.start}" min="${S.span.min}" max="${S.span.max}"><span>至</span><input type="date" id="cEnd" value="${S.end}" min="${S.span.min}" max="${S.span.max}">` : ''}
+    <span class="lbl">到店率計算範圍：</span>
+    <div class="seg" id="arrSeg"><button data-a="1" class="${S.arrivedToToday?'on':''}">只計至今天</button><button data-a="0" class="${S.arrivedToToday?'':'on'}">整個區間</button></div>
+    <span class="hint">未來日期還沒服務，「整個區間」會讓到店率偏低</span>
+  </div></div>`;
+}
+function warningsHtml(R){
+  const w = [];
+  if(S.loadErr) w.push(`<b>讀取${Storage.mode==='cloud'?'雲端':'儲存'}資料失敗</b>（${esc(S.loadErr)}）：目前使用預設目標與內建班表，數字僅供參考。`);
+  if(R.missing.length) w.push(`<b>${esc(S.store)} ${R.missing.join('、')} 尚無班表</b>：上班日無法計算，預約率顯示「—」。請到「管理 → 班表截圖」建立班表。`);
+  if(R.hasSeed) w.push(`目前使用的是<b>內建班表</b>（由你提供的截圖辨識）。到管理頁校對並儲存後，就會改用儲存版本。`);
+  const oos = R.outOfScope.filter(o => o.valid > 0);
+  if(oos.length){
+    const n = oos.reduce((a,o)=>a+o.valid,0);
+    w.push(`有 <b>${n}</b> 筆有效預約的歸屬人員<b>未納入計算</b>（不在班表，或職稱不在計算名單）：` +
+      oos.map(o => `${esc(o.name)}${o.title?'（'+esc(o.title)+'）':''} ${o.valid} 筆`).join('、'));
+  }
+  const noThr = R.people.filter(p => !(p.thr > 0));
+  if(noThr.length) w.push(`以下人員的職稱目標為 0，預約率無法計算：${noThr.map(p=>esc(p.name)).join('、')}`);
+  return w.length ? `<div class="warn">${w.map(x => '• '+x).join('<br>')}</div>` : '';
+}
+function summaryHtml(R){
+  const t = R.tot, today = todayStr();
+  const arrNote = S.arrivedToToday && R.end > today ? `（計至 ${mmdd(today)}）` : '';
+  return `<div class="card"><h2>🏬 ${esc(S.store)} 整間店 <small>${R.start} ～ ${R.end}</small></h2>
+  <div class="kpis">
+    <div class="kpi book"><div class="lb">預約率（有效預約 ÷ 目標）</div>
+      <div class="big ${rcls(t.valid,t.target)}">${pct(t.valid,t.target)}</div>
+      <div class="sub">有效預約 <b>${t.valid}</b> ／ 目標 <b>${t.target}</b>${t.sa&&t.sa.valid?`（含店帳號預約 ${t.sa.valid} 筆）`:''}<br>目標 = 各人「職稱每日目標 × 上班日」加總</div></div>
+    <div class="kpi arr"><div class="lb">到店率（已完成 ÷ 有效預約）${arrNote}</div>
+      <div class="big">${pct(t.arrived,t.arrDen)}</div>
+      <div class="sub">實際到店 <b>${t.arrived}</b> ／ 有效預約 <b>${t.arrDen}</b></div></div>
+    <div class="kpi meta"><div class="lb">人力與取消</div>
+      <div class="big">${t.workDays} <span style="font-size:1rem;font-weight:500">人天</span></div>
+      <div class="sub">計算人員 ${R.people.length} 位　取消單 ${t.cancel} 筆（視同無預約，不計入）</div></div>
+  </div></div>`;
+}
+function weeklyHtml(){
+  if(S.weeks.length < 2) return '';
+  const rows = S.weeks.map(w => { const r = compute(S.store, w.start, w.end).tot; return {w, r}; });
+  return `<div class="card"><h2>📆 每週趨勢 <small>點一列可切換到該週</small></h2><div class="tw"><table class="t" style="min-width:640px">
+    <thead><tr><th>週別</th><th>有效預約</th><th>目標</th><th>預約率</th><th>實際到店</th><th>到店率</th></tr></thead><tbody>
+    ${rows.map(({w,r}) => `<tr data-week="${w.id}" style="cursor:pointer"><td>${w.label}</td><td>${r.valid}</td><td>${r.target}</td>
+      <td class="bold ${rcls(r.valid,r.target)}">${pct(r.valid,r.target)}</td><td>${r.arrived}</td><td class="bold" style="color:var(--green)">${pct(r.arrived,r.arrDen)}</td></tr>`).join('')}
+    </tbody></table></div></div>`;
+}
+function peopleHtml(R){
+  const list = [...R.people].sort((a,b) => (b.target>0 ? b.valid/b.target : -1) - (a.target>0 ? a.valid/a.target : -1));
+  const t = R.tot;
+  const body = list.map(p => `<tr>
+    <td class="bold" style="color:var(--dark)">👤 ${esc(p.name)}</td><td><span class="pill">${esc(p.title)}</span></td>
+    <td>${p.thr}</td><td>${p.workDays}</td><td>${p.target}</td><td class="bold" style="color:var(--blue)">${p.valid}</td>
+    <td style="min-width:120px"><span class="bold ${rcls(p.valid,p.target)}">${pct(p.valid,p.target)}</span>
+      <div class="bar"><i class="${rcls(p.valid,p.target)}" style="width:${p.target>0?Math.min(100,p.valid/p.target*100):0}%"></i></div></td>
+    <td>${p.arrived}/${p.arrDen}</td><td class="bold" style="color:var(--green)">${pct(p.arrived,p.arrDen)}</td>
+    <td class="n">${p.cancel}</td><td>${p.champ||'·'}</td><td>${p.over||'·'}</td><td>${p.met||'·'}</td><td>${p.warn||'·'}</td></tr>`).join('');
+  return `<div class="card"><h2>👥 人員達成 <small>預約率 = 區間有效預約 ÷（職稱每日目標 × 上班日）；到店率 = 已完成 ÷ 有效預約</small></h2><div class="tw"><table class="t">
+    <thead><tr><th>人員</th><th>職稱</th><th>每日目標</th><th>上班日</th><th>目標數</th><th>有效預約</th><th>預約率</th><th>到店</th><th>到店率</th><th>取消(不計)</th><th>👑 冠軍</th><th>🔥 超標</th><th>🟢 達標</th><th>⚠️ 警示</th></tr></thead>
+    <tbody>${body || '<tr><td colspan="14" class="n" style="padding:24px">此區間沒有可計算的人員</td></tr>'}</tbody>
+    <tfoot><tr><td>整間店</td><td></td><td></td><td>${t.workDays}</td><td>${t.target}</td><td>${t.valid}</td><td class="${rcls(t.valid,t.target)}">${pct(t.valid,t.target)}</td>
+      <td>${t.arrived}/${t.arrDen}</td><td>${pct(t.arrived,t.arrDen)}</td><td>${t.cancel}</td><td colspan="4"></td></tr></tfoot>
+    </table></div>
+    ${t.sa && t.sa.valid ? `<p class="hint" style="margin-top:8px">整間店合計另含「店帳號」預約 ${t.sa.valid} 筆（不列入人員表，只計入整間店）。</p>` : ''}
+    <p class="hint" style="margin-top:10px">每日評定（只看當天有上班者）：🔥 超標 ＞ 目標　🟢 達標 ＝ 目標　⚠️ 警示 ＜ 目標；👑 冠軍 = 當日有效預約為全店最高（＞0，同分並列）。欄位數字為區間內累計「天數」。</p></div>`;
+}
+function chipHtml(r){
+  S.chips.push(r);
+  const i = S.chips.length - 1;
+  return `<button class="chip ${r.canceled?'cx':r.arrived?'done':''}" data-chip="${i}" title="${r.canceled?'取消':esc(r.h)}">${r.arrived?'✓ ':''}${esc(r.name || '顧客')}</button>`;
+}
+const BADGE = { over:'<span class="badge b-over">🔥 超標</span>', met:'<span class="badge b-met">🟢 達標</span>', warn:'<span class="badge b-warn">⚠️ 警示</span>' };
+function dayHtml(d, today){
+  const wk = WK[dow(d.date)];
+  const over = d.entries.filter(e => e.status==='over').length, met = d.entries.filter(e => e.status==='met').length, warn = d.entries.filter(e => e.status==='warn').length;
+  const rows = [...d.entries].sort((a,b) => b.valid.length - a.valid.length || a.name.localeCompare(b.name)).map(e => `
+    <div class="prow">
+      <div class="nm">${e.champ?'<span class="champ">👑</span> ':''}${esc(e.name)}<small>${esc(e.title)}</small></div>
+      <div>${e.working ? BADGE[e.status] : '<span class="badge b-off">休</span>'}</div>
+      <div><b style="color:var(--blue)">預約 ${e.valid.length}</b>${e.working ? ` / 目標 ${e.thr}` : ' <span class="n">(休假日)</span>'}
+        ${e.countArr ? `<br><span style="color:var(--green)">到店 ${e.arrived}</span>` : '<br><span class="n">到店 —</span>'}</div>
+      <div class="n">${e.cx.length ? `取消 ${e.cx.length}` : ''}</div>
+      <div class="chips">${e.valid.map(chipHtml).join('')}${e.cx.map(chipHtml).join('')}</div>
+    </div>`).join('');
+  const store = d.storeRows.length ? `<div class="offline">店帳號預約（計入整間店，不列人員）：${d.storeRows.map(chipHtml).join(' ')}</div>` : '';
+  const others = d.others.length ? `<div class="offline">未納入計算的預約（職稱不在名單／不在班表）：${d.others.map(chipHtml).join(' ')}（${[...new Set(d.others.map(o=>o.consultant))].map(esc).join('、')}）</div>` : '';
+  const off = d.offList.length ? `<div class="offline">休假／無預約：${d.offList.map(esc).join('、')}</div>` : '';
+  return `<details class="day ${d.date===today?'today':''}" ${d.date===today?'open':''}>
+    <summary><span class="dd">${d.date.slice(5)}（${wk}）${d.date===today?' <span class="pill">今日</span>':''}</span>
+      <span class="dm">預約 <b style="color:var(--blue)">${d.valid}</b> / 目標 <b>${d.target}</b>　<b class="${rcls(d.valid,d.target)}">${pct(d.valid,d.target)}</b></span>
+      <span class="dm">到店 <b style="color:var(--green)">${d.countArr ? d.arrived : '—'}</b></span>
+      <span class="dm">🔥${over} 🟢${met} ⚠️${warn}${d.champs.length?`　<span class="champ">👑</span> ${d.champs.map(esc).join('、')}`:''}</span>
+      ${d.cancel ? `<span class="dm n">取消 ${d.cancel}</span>` : ''}
+    </summary>${rows}${store}${others}${off}</details>`;
+}
+function dailyHtml(R){
+  const today = todayStr();
+  return `<div class="card"><h2>📋 每日預約明細 <small>共 ${R.days.length} 天</small></h2>
+    <div class="dtool"><button class="btn ghost sm" data-exp="1">全部展開</button><button class="btn ghost sm" data-exp="0">全部收合</button></div>
+    ${R.days.length ? R.days.map(d => dayHtml(d,today)).join('') : '<div class="empty">此區間沒有預約資料</div>'}</div>`;
+}
+function bindMain(){
+  document.querySelectorAll('#modeSeg button').forEach(b => b.onclick = () => { S.mode = b.dataset.m; refresh(); });
+  const on = (id,fn) => { const e = $(id); if(e) e.onchange = fn; };
+  on('#monthSel', e => { S.month = e.target.value; refresh(); });
+  on('#weekSel', e => { S.week = e.target.value; refresh(); });
+  on('#cStart', e => { S.start = e.target.value; if(S.end && S.end < S.start) S.end = S.start; refresh(); });
+  on('#cEnd', e => { S.end = e.target.value; if(S.start && S.end < S.start) S.start = S.end; refresh(); });
+  document.querySelectorAll('#arrSeg button').forEach(b => b.onclick = () => { S.arrivedToToday = b.dataset.a === '1'; refresh(); });
+  document.querySelectorAll('tr[data-week]').forEach(tr => tr.onclick = () => { S.mode = 'week'; S.week = tr.dataset.week; refresh(); window.scrollTo({top:0,behavior:'smooth'}); });
+  document.querySelectorAll('[data-chip]').forEach(b => b.onclick = e => { e.preventDefault(); showCust(S.chips[+b.dataset.chip]); });
+  document.querySelectorAll('[data-exp]').forEach(b => b.onclick = () => document.querySelectorAll('details.day').forEach(d => d.open = b.dataset.exp === '1'));
+}
+function showCust(r){
+  $('#cmTitle').textContent = `${r.name || '顧客'} － 預約明細`;
+  const row = (l,v) => `<div class="drow"><div class="l">${l}</div><div class="v">${esc(v) || '－'}</div></div>`;
+  $('#cmBody').innerHTML = row('客戶姓名',r.name)+row('客戶編號',r.id)+row('客戶電話',r.phone)+row('會員類型',r.member)
+    + row('預約日期',r.date)+row('預約時間',r.time)+row('預約諮詢師',r.consultant + (r.title ? '（'+r.title+'）' : ''))
+    + `<div class="drow"><div class="l">預約狀況</div><div class="v" style="font-weight:700;color:${r.canceled?'#B83A2E':'#15803D'}">${esc(r.g)||'－'}</div></div>`
+    + `<div class="drow"><div class="l">服務狀態</div><div class="v" style="font-weight:700;color:${r.arrived?'#15803D':'#634343'}">${r.arrived?'✓ ':''}${esc(r.h)||'－'}</div></div>`
+    + row('協助人員',r.assist)+row('預約醫師',r.doctor)+row('預約療程',r.treat)+row('備註',r.note);
+  $('#custModal').classList.add('show');
+}
 
-            if (row.isCanceled) {
-                dailyMap[row.date].cancelCount++;
-                totalRangeCancel++;
-            } else {
-                dailyMap[row.date].validCount++;
-                totalRangeValid++;
-                if (row.isCompleted) {
-                    dailyMap[row.date].arrivedCount++;
-                    totalRangeArrived++;
-                }
-            }
+/* =====================================================================
+ * 上傳預約表
+ * ===================================================================== */
+$('#fileInput').addEventListener('change', async e => {
+  const f = e.target.files[0]; if(!f) return;
+  try{
+    const { rows, bad } = parseWorkbook(await f.arrayBuffer());
+    if(!rows.length){ toast('讀不到預約資料，請確認表頭有「預約日期」'); return; }
+    S.rows = rows; S.fileName = f.name;
+    const hit = STORES.find(s => f.name.includes(s)) || STORES.find(s => f.name.includes(s.slice(2)));
+    if(hit) S.store = hit;
+    S.start = S.end = ''; S.month = ''; S.week = '';
+    buildPeriods();
+    $('#fileStatus').textContent = `${f.name}（${rows.length} 筆${bad ? `，${bad} 筆日期無法辨識已略過` : ''}）${hit ? '' : '　⚠ 檔名找不到分店，請手動選擇'}`;
+    await refresh();
+  }catch(err){ console.error(err); toast('檔案讀取失敗：' + err.message); }
+  e.target.value = '';
+});
+$('#storeSel').addEventListener('change', async e => { S.store = e.target.value; await refresh(); });
 
-            if (!dailyMap[row.date].consultants[row.consultant]) {
-                dailyMap[row.date].consultants[row.consultant] = {
-                    name: row.consultant,
-                    validCount: 0,
-                    cancelCount: 0,
-                    arrivedCount: 0,
-                    validCustomers: [],
-                    canceledCustomers: []
-                };
-            }
-
-            const conObj = dailyMap[row.date].consultants[row.consultant];
-            if (row.isCanceled) {
-                conObj.cancelCount++;
-                conObj.canceledCustomers.push(row);
-            } else {
-                conObj.validCount++;
-                if (row.isCompleted) {
-                    conObj.arrivedCount++;
-                }
-                conObj.validCustomers.push(row);
-            }
-        });
-
-        // 頂部全區間總覽標籤
-        const totalRangeAll = totalRangeValid + totalRangeCancel;
-        const totalRangeRate = calculateRate(totalRangeArrived, totalRangeAll);
-        document.getElementById('rangeSummaryBadge').innerHTML = `
-            總預約 ${totalRangeAll} 
-            (<span class="val-actual">實際預約 ${totalRangeValid}</span> + <span class="val-cancel">取消預約 ${totalRangeCancel}</span>) 
-            <span class="val-arrived">實際到店 ${totalRangeArrived}</span> 
-            <span class="val-rate">到店率: ${totalRangeRate}</span>
-        `;
-
-        // 2. 人員區間表現統計
-        const statsByConsultant = {};
-        filteredRows.forEach(r => {
-            if (!statsByConsultant[r.consultant]) {
-                statsByConsultant[r.consultant] = {
-                    name: r.consultant,
-                    totalValid: 0,
-                    totalCancel: 0,
-                    totalArrived: 0,
-                    championCount: 0,
-                    goodCount: 0,
-                    targetCount: 0,
-                    lowCount: 0
-                };
-            }
-            if (r.isCanceled) {
-                statsByConsultant[r.consultant].totalCancel++;
-            } else {
-                statsByConsultant[r.consultant].totalValid++;
-                if (r.isCompleted) {
-                    statsByConsultant[r.consultant].totalArrived++;
-                }
-            }
-        });
-
-        // 逐日評定冠軍與達標
-        Object.keys(dailyMap).forEach(d => {
-            const dayObj = dailyMap[d];
-            let maxCount = -1;
-            const conList = Object.values(dayObj.consultants);
-
-            conList.forEach(c => {
-                if (c.validCount > maxCount) maxCount = c.validCount;
-            });
-
-            conList.forEach(c => {
-                const stat = statsByConsultant[c.name];
-                if (!stat) return;
-
-                if (maxCount > 0 && c.validCount === maxCount) {
-                    stat.championCount++;
-                }
-
-                if (c.validCount >= 6) {
-                    stat.goodCount++;
-                } else if (c.validCount >= 4) {
-                    stat.targetCount++;
-                } else {
-                    stat.lowCount++;
-                }
-            });
-        });
-
-        // 排序清單（按總預約數降冪排序）
-        const sortedConsultantList = Object.values(statsByConsultant).sort((a, b) => (b.totalValid + b.totalCancel) - (a.totalValid + a.totalCancel));
-
-        // 渲染 1：最上方簡潔人員數據表現總表
-        renderSimpleTable(sortedConsultantList, totalRangeAll, totalRangeValid, totalRangeCancel, totalRangeArrived, totalRangeRate);
-
-        // 渲染 2：總覽卡片
-        renderOverviewGrid(sortedConsultantList);
-
-        // 渲染 3：每日明細清單
-        const sortedDates = Object.keys(dailyMap).sort();
-        renderDailySection(sortedDates.map(d => dailyMap[d]));
-    }
-
-    // 渲染簡潔人員數據表現總表
-    function renderSimpleTable(list, totalAll, totalValid, totalCancel, totalArrived, totalRate) {
-        const tbody = document.getElementById('simpleTableBody');
-        const tfoot = document.getElementById('simpleTableFoot');
-        tbody.innerHTML = '';
-        tfoot.innerHTML = '';
-
-        if (list.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="6" style="padding:20px; color:#999;">選取區間內無預約資料</td></tr>';
-            return;
-        }
-
-        list.forEach(c => {
-            const total = c.totalValid + c.totalCancel;
-            const rate = calculateRate(c.totalArrived, total);
-            const tr = document.createElement('tr');
-            tr.innerHTML = `
-                <td style="font-weight:700; color:var(--accent-dark);">👤 ${c.name}</td>
-                <td style="font-weight:700;">${total}</td>
-                <td><span class="val-actual">${c.totalValid}</span></td>
-                <td><span class="val-cancel">${c.totalCancel}</span></td>
-                <td><span class="val-arrived">${c.totalArrived}</span></td>
-                <td><span class="val-rate">${rate}</span></td>
-            `;
-            tbody.appendChild(tr);
-        });
-
-        // 合計列
-        tfoot.innerHTML = `
-            <tr>
-                <td>合計</td>
-                <td>${totalAll}</td>
-                <td><span class="val-actual">${totalValid}</span></td>
-                <td><span class="val-cancel">${totalCancel}</span></td>
-                <td><span class="val-arrived">${totalArrived}</span></td>
-                <td><span class="val-rate">${totalRate}</span></td>
-            </tr>
-        `;
-    }
-
-    // 渲染總覽卡片：分行獨立呈現
-    function renderOverviewGrid(list) {
-        const grid = document.getElementById('consultantOverviewGrid');
-        grid.innerHTML = '';
-
-        if (list.length === 0) {
-            grid.innerHTML = '<div style="color:var(--text-muted); padding:20px; grid-column:1/-1;">選取區間內無預約資料</div>';
-            return;
-        }
-
-        list.forEach(c => {
-            const totalAppointments = c.totalValid + c.totalCancel;
-            const rate = calculateRate(c.totalArrived, totalAppointments);
-            const card = document.createElement('div');
-            card.className = 'consultant-card';
-            card.innerHTML = `
-                <div class="card-person-name">
-                    <span>👤</span> ${c.name}
-                </div>
-                <div class="card-booking-box">
-                    <div class="card-booking-header">
-                        總預約數 ${totalAppointments}
-                    </div>
-                    <div class="card-booking-body">
-                        <div class="card-stat-line">
-                            (<span class="val-actual">實際預約 ${c.totalValid}</span> + <span class="val-cancel">取消預約 ${c.totalCancel}</span>)
-                        </div>
-                        <div class="card-stat-line">
-                            <span class="val-arrived">實際到店 ${c.totalArrived}</span>
-                            <span class="val-rate">到店率: ${rate}</span>
-                        </div>
-                    </div>
-                </div>
-                <div class="card-stats-list">
-                    <div class="stat-item">
-                        <span class="stat-label"><span style="color:var(--badge-champion)">👑</span> 冠軍</span>
-                        <span class="stat-val">${c.championCount} 次</span>
-                    </div>
-                    <div class="stat-item">
-                        <span class="stat-label"><span style="color:var(--badge-good)">🔥</span> 優良 <span style="font-size:0.75rem;color:#999;">(≥6)</span></span>
-                        <span class="stat-val">${c.goodCount} 次</span>
-                    </div>
-                    <div class="stat-item">
-                        <span class="stat-label"><span style="color:var(--badge-target)">🟢</span> 達標 <span style="font-size:0.75rem;color:#999;">(4-5)</span></span>
-                        <span class="stat-val">${c.targetCount} 次</span>
-                    </div>
-                    <div class="stat-item">
-                        <span class="stat-label"><span style="color:var(--badge-low)">⚠️</span> 不足 <span style="font-size:0.75rem;color:#999;">(&lt;4)</span></span>
-                        <span class="stat-val">${c.lowCount} 次</span>
-                    </div>
-                </div>
-            `;
-            grid.appendChild(card);
-        });
-    }
-
-    // 渲染每日細項
-    function renderDailySection(dayList) {
-        const container = document.getElementById('dailyListContainer');
-        container.innerHTML = '';
-
-        if (dayList.length === 0) {
-            container.innerHTML = '<div style="background:white; padding:30px; text-align:center; border-radius:12px; color:#999;">此區間無每日預約細項</div>';
-            return;
-        }
-
-        dayList.forEach(day => {
-            const isToday = (day.date === todayStr);
-            const totalDayAppointments = day.validCount + day.cancelCount;
-            const dayRate = calculateRate(day.arrivedCount, totalDayAppointments);
-            const card = document.createElement('div');
-            card.className = `daily-card ${isToday ? 'today-card' : ''}`;
-            card.id = 'date-' + day.date;
-
-            const sortedCons = Object.values(day.consultants).sort((a, b) => (b.validCount + b.cancelCount) - (a.validCount + a.cancelCount));
-            let conRowsHtml = '';
-
-            sortedCons.forEach(con => {
-                const conTotal = con.validCount + con.cancelCount;
-                const conRate = calculateRate(con.arrivedCount, conTotal);
-                let tagsHtml = '';
-
-                // 當日全數取消文字提醒
-                if (con.validCount === 0 && con.cancelCount > 0) {
-                    tagsHtml += `<span class="all-canceled-note">（當日預約均已取消）</span>`;
-                }
-
-                // 正常預約顧客
-                con.validCustomers.forEach(cust => {
-                    const jsonStr = JSON.stringify(cust).replace(/"/g, '&quot;');
-                    const checkIcon = cust.isCompleted ? '<span class="icon-completed" title="服務狀態：已完成">✓</span> ' : '';
-                    tagsHtml += `<button class="customer-btn" onclick="showCustomerModal(${jsonStr})">${checkIcon}${cust.C || '顧客'}</button>`;
-                });
-
-                // 取消預約顧客 (固定排在最後方，帶有刪除線)
-                con.canceledCustomers.forEach(cust => {
-                    const jsonStr = JSON.stringify(cust).replace(/"/g, '&quot;');
-                    tagsHtml += `<button class="customer-btn is-canceled" onclick="showCustomerModal(${jsonStr})" title="預約狀況：取消">${cust.C || '顧客'}</button>`;
-                });
-
-                conRowsHtml += `
-                    <div class="daily-con-row">
-                        <div class="con-info-column">
-                            <div class="con-name-top">
-                                <span>✦</span> ${con.name}：總預約 ${conTotal}
-                            </div>
-                            <div class="con-stats-line">
-                                (<span class="val-actual">實際預約 ${con.validCount}</span> + <span class="val-cancel">取消預約 ${con.cancelCount}</span>)
-                                <span class="val-arrived">實際到店 ${con.arrivedCount}</span>
-                                <span class="val-rate">到店率: ${conRate}</span>
-                            </div>
-                        </div>
-                        <div class="customer-tags-flow">
-                            ${tagsHtml}
-                        </div>
-                    </div>
-                `;
-            });
-
-            card.innerHTML = `
-                <div class="daily-header">
-                    <div class="daily-date">
-                        ${day.date}
-                        ${isToday ? '<span class="today-pill">今日</span>' : ''}
-                    </div>
-                    <div class="daily-total-badge">
-                        總預約 ${totalDayAppointments} 
-                        (<span class="val-actual">實際預約 ${day.validCount}</span> + <span class="val-cancel">取消預約 ${day.cancelCount}</span>) 
-                        <span class="val-arrived">實際到店 ${day.arrivedCount}</span>
-                        <span class="val-rate">到店率: ${dayRate}</span>
-                    </div>
-                </div>
-                <div class="daily-consultants-list">
-                    ${conRowsHtml}
-                </div>
-            `;
-            container.appendChild(card);
-        });
-
-        setTimeout(() => {
-            const target = document.getElementById('date-' + todayStr);
-            if (target) {
-                target.scrollIntoView({ behavior: 'smooth', block: 'center' });
-            }
-        }, 400);
-    }
-
-    // 彈出視窗顯示 A, B, C, G, H, J, M, N, O, P 欄位
-    function showCustomerModal(cust) {
-        document.getElementById('modalCustomerName').innerText = `${cust.C || '顧客'} - 預約明細`;
-        const body = document.getElementById('modalCustomerDetails');
-        const isCanceled = cust.isCanceled;
-        
-        body.innerHTML = `
-            <div class="detail-row"><div class="detail-col-label">客戶姓名 (C)</div><div class="detail-col-val">${cust.C || '-'}</div></div>
-            <div class="detail-row"><div class="detail-col-label">客戶編號 (A)</div><div class="detail-col-val">${cust.A || '-'}</div></div>
-            <div class="detail-row"><div class="detail-col-label">客戶電話 (B)</div><div class="detail-col-val">${cust.B || '-'}</div></div>
-            <div class="detail-row"><div class="detail-col-label">預約狀況 (G)</div><div class="detail-col-val"><span style="color:${isCanceled ? '#C62828' : '#15803D'}; font-weight:700;">${cust.G || '-'}</span></div></div>
-            <div class="detail-row"><div class="detail-col-label">服務狀態 (H)</div><div class="detail-col-val"><span style="color:${cust.isCompleted ? '#15803D' : '#634343'}; font-weight:700;">${cust.isCompleted ? '✓ ' : ''}${cust.H || '-'}</span></div></div>
-            <div class="detail-row"><div class="detail-col-label">預約時間 (J)</div><div class="detail-col-val">${cust.J || '-'}</div></div>
-            <div class="detail-row"><div class="detail-col-label">協助人員 (M)</div><div class="detail-col-val">${cust.M || '無'}</div></div>
-            <div class="detail-row"><div class="detail-col-label">預約醫師 (N)</div><div class="detail-col-val">${cust.N || '無'}</div></div>
-            <div class="detail-row"><div class="detail-col-label">預約療程 (O)</div><div class="detail-col-val">${cust.O || '無'}</div></div>
-            <div class="detail-row"><div class="detail-col-label">備  註 (P)</div><div class="detail-col-val">${cust.P || '無'}</div></div>
-        `;
-        document.getElementById('customerModal').style.display = 'flex';
-    }
-
-    function closeModal() {
-        document.getElementById('customerModal').style.display = 'none';
-    }
-
-    window.onclick = function(e) {
-        if (e.target === document.getElementById('customerModal')) closeModal();
+/* =====================================================================
+ * 管理頁
+ * ===================================================================== */
+async function renderAdmin(){
+  $('#storageTag').textContent = Storage.mode === 'cloud' ? '☁ 雲端儲存（多人共用）' : '💾 本機儲存（僅這台電腦的瀏覽器）';
+  $('#storageTag').className = 'mode-tag ' + (Storage.mode === 'cloud' ? 'cloud' : '');
+  const el = $('#adminBody');
+  if(!S.adminOK){
+    el.innerHTML = `<div class="card gate"><h2 style="justify-content:center">🔒 管理權限</h2><p class="hint">請輸入管理密碼</p>
+      <input type="password" id="pw" autocomplete="off" autofocus><button class="btn" id="pwGo" style="width:100%;justify-content:center">進入</button></div>`;
+    const go = () => { if($('#pw').value === S.settings.password){ S.adminOK = true; renderAdmin(); } else { toast('密碼錯誤'); $('#pw').value=''; } };
+    $('#pwGo').onclick = go; $('#pw').onkeydown = e => { if(e.key==='Enter') go(); };
+    return;
+  }
+  el.innerHTML = `<div class="tabs"><button data-t="targets" class="${S.adminTab==='targets'?'on':''}">🎯 職稱預約目標</button>
+    <button data-t="sched" class="${S.adminTab==='sched'?'on':''}">🗓 班表截圖</button></div><div id="adminPane"></div>`;
+  el.querySelectorAll('.tabs button').forEach(b => b.onclick = () => { S.adminTab = b.dataset.t; renderAdmin(); });
+  if(S.adminTab === 'targets') renderTargets(); else await renderSchedTab();
+}
+function renderTargets(){
+  const st = S.settings;
+  $('#adminPane').innerHTML = `<div class="card"><h2>🎯 各分店・各職稱「每日預約數目標」 <small>預約率 = 有效預約 ÷（目標 × 上班日）</small></h2>
+    <div class="tw"><table class="t cfg" style="min-width:760px"><thead><tr><th>職稱</th>${STORES.map(s=>`<th>${s}</th>`).join('')}<th>整列套用</th></tr></thead><tbody>
+    ${TITLES.map(t => `<tr><td class="bold">${t}${t==='店副理'?'<br><span class="hint">僅計算名單內人員</span>':''}</td>
+      ${STORES.map(s => `<td><input type="number" min="0" step="0.5" data-s="${s}" data-t="${t}" value="${st.targets[s][t]}"></td>`).join('')}
+      <td><input type="number" min="0" step="0.5" style="width:60px" id="all-${TITLES.indexOf(t)}"> <button class="btn ghost sm" data-fill="${TITLES.indexOf(t)}">套用</button></td></tr>`).join('')}
+    </tbody></table></div>
+    <div style="margin-top:16px;display:flex;gap:18px;flex-wrap:wrap;align-items:center">
+      <label>店副理納入計算名單（逗號分隔）<br><input type="text" id="depNames" value="${esc(st.deputyNames.join('、'))}" style="width:260px"></label>
+      <label>修改管理密碼<br><input type="text" id="newPw" placeholder="不改請留空" style="width:200px"></label>
+    </div>
+    <div style="margin-top:18px"><button class="btn" id="saveTargets">💾 儲存設定</button></div>
+    <p class="hint" style="margin-top:12px">尚未設定的格子預設為 ${DEFAULT_TARGET}（暫代值）。管理密碼只擋住一般操作，並非嚴格的資安防護。</p></div>`;
+  document.querySelectorAll('[data-fill]').forEach(b => b.onclick = () => {
+    const i = b.dataset.fill, v = $('#all-'+i).value; if(v==='') return;
+    document.querySelectorAll(`input[data-t="${TITLES[i]}"]`).forEach(x => x.value = v);
+  });
+  $('#saveTargets').onclick = async () => {
+    const next = JSON.parse(JSON.stringify(S.settings));
+    let bad = false;
+    document.querySelectorAll('input[data-s]').forEach(x => { const v = parseFloat(x.value); if(!(v >= 0)) bad = true; else next.targets[x.dataset.s][x.dataset.t] = v; });
+    if(bad){ toast('有格子不是有效數字（需 ≥ 0）'); return; }
+    next.deputyNames = $('#depNames').value.split(/[,，、\s]+/).map(x=>x.trim()).filter(Boolean);
+    const np = $('#newPw').value.trim(); if(np){ if(np.length < 4){ toast('新密碼至少 4 碼'); return; } next.password = np; }
+    try{ await Storage.set('settings', next); S.settings = next; toast('已儲存'); renderTargets(); }catch(e){ console.error(e); toast('儲存失敗：'+e.message); }
+  };
+}
+const imgKey = (s,ym,id) => `simg|${s}|${ym}|${id}`;
+/* 取得某店某月的所有截圖（支援一張或多張；相容舊版單張格式） */
+async function getImages(rec){
+  if(!rec) return [];
+  const out = [];
+  if(rec.image) out.push({ id:'legacy', data:rec.image, at:rec.imageAt });
+  for(const m of (rec.imgs || [])){
+    const k = imgKey(rec.store, rec.ym, m.id);
+    if(!(k in S.imgs)){ try{ S.imgs[k] = await Storage.get(k); }catch(e){ console.error(e); S.imgs[k] = null; } }
+    if(S.imgs[k]) out.push({ id:m.id, data:S.imgs[k].data, at:m.at });
+  }
+  return out;
+}
+async function renderSchedTab(){
+  if(!S.adminMonth) S.adminMonth = S.month || todayStr().slice(0,7);
+  const ym = S.adminMonth;
+  const recs = await Promise.all(STORES.map(s => loadSched(s, ym)));
+  const imgs = await Promise.all(recs.map(r => getImages(r)));
+  const done = imgs.filter(a => a.length).length;
+  $('#adminPane').innerHTML = `<div class="card"><h2>🗓 班表截圖 <small>每間店每月可上傳多張（人員多時分兩張圖）；有上傳就打勾 ✓</small></h2>
+    <div style="display:flex;gap:14px;align-items:center;margin-bottom:14px;flex-wrap:wrap">
+      <label>月份 <input type="month" id="admMonth" value="${ym}"></label>
+      <span class="bold" style="color:${done===6?'var(--green)':'var(--dark)'}">${ym.replace('-','年')}月　已上傳 ${done} / ${STORES.length}</span></div>
+    <div class="tw"><table class="t" style="min-width:760px"><thead><tr><th>分店</th><th>截圖已上傳</th><th>截圖</th><th>班表資料</th><th>操作</th></tr></thead><tbody>
+    ${STORES.map((s,i) => { const a = imgs[i], ef = effSched(s,ym);
+      const last = a.map(x => x.at).filter(Boolean).sort().pop();
+      return `<tr><td class="bold">${s}</td>
+      <td>${a.length ? `<span class="ok">✓</span><br><span class="hint">${a.length} 張${last ? '・'+esc(localDate(last)) : ''}</span>` : '<span class="no">—</span>'}</td>
+      <td style="text-align:left">${a.map((m,j) => `<span class="th"><img class="thumb" data-view="${i}:${j}" src="${m.data}"><button class="x" data-delimg="${i}:${j}" title="刪除這張">×</button></span>`).join('')}</td>
+      <td>${ef ? `${ef.staff.length} 人${ef.seed?' <span class="pill">內建·待校對</span>':''}` : '<span class="n">尚未建立</span>'}</td>
+      <td><label class="btn sm">${a.length?'追加／重傳':'上傳截圖'}<input type="file" accept="image/*" multiple hidden data-up="${i}"></label>
+        <button class="btn ghost sm" data-edit="${i}">✏ ${ef?'校對班表':'建立班表'}</button></td></tr>`; }).join('')}
+    </tbody></table></div>
+    <p class="hint" style="margin-top:12px">上班日只能由「班表資料」計算：截圖上傳後請按「校對班表」對照截圖確認每人哪天上班（● 上班／休 休假；有「休」字、圓點下方帶三角形都算休；圓點加公事包暫算上班）。<br>
+    同一間店分成兩張圖時，一次選兩張一起上傳即可，人員會合併在同一份班表。</p></div>`;
+  $('#admMonth').onchange = e => { if(e.target.value){ S.adminMonth = e.target.value; renderSchedTab(); } };
+  document.querySelectorAll('[data-view]').forEach(im => im.onclick = () => { const [i,j] = im.dataset.view.split(':').map(Number); viewImg(`${STORES[i]}　${ym} 班表`, imgs[i][j].data); });
+  document.querySelectorAll('[data-up]').forEach(inp => inp.onchange = async e => {
+    const files = [...e.target.files]; if(!files.length) return; const s = STORES[+inp.dataset.up];
+    try{
+      const old = await loadSched(s, ym);
+      const rec = { ...(old||{}), store:s, ym, imgs:[...((old&&old.imgs)||[])] };
+      for(const [k,f] of files.entries()){
+        const data = await compressImage(f), id = Date.now().toString(36) + k, at = new Date().toISOString();
+        await Storage.set(imgKey(s,ym,id), { data, name:f.name }); S.imgs[imgKey(s,ym,id)] = { data, name:f.name };
+        rec.imgs.push({ id, at, name:f.name });
+      }
+      await Storage.set(schedKey(s,ym), rec); S.sched[schedKey(s,ym)] = rec;
+      toast(`${s} ${ym} 已上傳 ${files.length} 張截圖`); await renderSchedTab();
+      const ef = effSched(s,ym); if(!ef || ef.seed) openEditor(s, ym);
+    }catch(err){ console.error(err); toast('上傳失敗：' + err.message); }
+  });
+  document.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => openEditor(STORES[+b.dataset.edit], ym));
+  document.querySelectorAll('[data-delimg]').forEach(b => b.onclick = async () => {
+    const [i,j] = b.dataset.delimg.split(':').map(Number), s = STORES[i], m = imgs[i][j];
+    if(!confirm(`刪除 ${s} ${ym} 的這張截圖？（班表資料會保留）`)) return;
+    try{
+      const rec = { ...S.sched[schedKey(s,ym)] };
+      if(m.id === 'legacy'){ delete rec.image; delete rec.imageAt; }
+      else { rec.imgs = (rec.imgs||[]).filter(x => x.id !== m.id); await Storage.del(imgKey(s,ym,m.id)); delete S.imgs[imgKey(s,ym,m.id)]; }
+      await Storage.set(schedKey(s,ym), rec); S.sched[schedKey(s,ym)] = rec; renderSchedTab();
+    }catch(err){ toast('刪除失敗：' + err.message); }
+  });
+}
+function viewImg(title, src){ $('#imTitle').textContent = title; $('#imImg').src = src; $('#imgModal').classList.add('show'); }
+function compressImage(file, maxW = 1500){
+  return new Promise((res,rej) => {
+    const img = new Image(), url = URL.createObjectURL(file);
+    img.onload = () => {
+      let w = img.width, h = img.height; if(w > maxW){ h = Math.round(h*maxW/w); w = maxW; }
+      let data, q = .85;
+      for(let k=0;k<6;k++){
+        const c = document.createElement('canvas'); c.width = w; c.height = h;
+        const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0,0,w,h); x.drawImage(img,0,0,w,h);
+        data = c.toDataURL('image/jpeg', q);
+        if(data.length < 900000) break;
+        q = Math.max(.5, q-.1); if(q <= .5){ w = Math.round(w*.85); h = Math.round(h*.85); }
+      }
+      URL.revokeObjectURL(url); res(data);
     };
+    img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('不是有效的圖片檔')); };
+    img.src = url;
+  });
+}
 
-    function applyDateFilter() {
-        const start = document.getElementById('filterStartDate').value;
-        const end = document.getElementById('filterEndDate').value;
-        updateDashboard(start, end);
-    }
+/* ---------- 班表編輯器 ---------- */
+async function openEditor(store, ym){
+  const cur = effSched(store, ym), rec = await loadSched(store, ym);
+  S.ed = { store, ym, images: await getImages(rec), staff: JSON.parse(JSON.stringify(cur ? cur.staff : [])) };
+  renderEditor(); $('#edModal').classList.add('show');
+}
+function renderEditor(){
+  const E = S.ed, n = monthDays(E.ym);
+  $('#edTitle').textContent = `${E.store}　${E.ym} 班表校對`;
+  const days = Array.from({length:31}, (_,i) => i+1);
+  const head = days.map(d => { const ok = d <= n, w = ok ? dow(`${E.ym}-${pad(d)}`) : -1;
+    return `<th class="${w===0||w===6?'wk':''}">${ok ? d+'<br><span style="font-weight:400">'+WK[w]+'</span>' : ''}</th>`; }).join('');
+  const body = E.staff.map((p,ri) => `<tr><td class="nmc"><input type="text" value="${esc(p.name)}" data-f="name" data-r="${ri}"> <input type="text" list="titleList" value="${esc(p.title)}" data-f="title" data-r="${ri}" style="width:84px">
+      <button class="btn ghost sm" data-def="${ri}" title="除週日外全部排上班">預設</button> <button class="btn danger sm" data-rm="${ri}">✕</button></td>
+    ${days.map(d => { if(d > n) return '<td class="c void"></td>'; const w = dow(`${E.ym}-${pad(d)}`), on = p.work[d-1] === 1;
+      return `<td class="c ${on?'':'off'} ${w===0?'sun':''}" data-r="${ri}" data-d="${d}">${on?'●':'休'}</td>`; }).join('')}</tr>`).join('');
+  const canFill = S.rows.length && S.store === E.store;
+  $('#edBody').innerHTML = `
+    <datalist id="titleList">${TITLES.concat(['店務副理','其他']).map(t=>`<option value="${t}">`).join('')}</datalist>
+    <div class="edtop">${E.images.length ? `<div><div class="hint">班表截圖（共 ${E.images.length} 張，點圖放大）</div><div style="display:flex;gap:10px;flex-wrap:wrap">${E.images.map((m,i) => `<img class="edimg" data-zoom="${i}" src="${m.data}">`).join('')}</div></div>` : '<div class="hint">這個月還沒有上傳截圖。</div>'}
+      <div class="hint" style="flex:1;min-width:260px;line-height:1.8">
+        <b>如何校對</b>：對照截圖，點格子切換 ● 上班／休 休假。<br>
+        「休」字樣、圓點下方有三角形（實心或空心）都算休；圓點加公事包暫算上班。<br>
+        截圖分成兩張時，兩張的人員都在下方同一份表裡，逐一核對即可。<br>
+        只有職稱為 店副理(名單內)、業務副理、諮詢主任、諮詢師、醫美師、護理諮詢主任 的人會被納入計算。
+      </div></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;align-items:center">
+      <input type="text" id="newName" placeholder="姓名" style="width:100px"><input type="text" id="newTitle" list="titleList" placeholder="職稱" style="width:110px">
+      <button class="btn ghost sm" id="addP">＋ 新增人員</button>
+      ${canFill ? '<button class="btn ghost sm" id="fillP">從目前上傳的預約表帶入人員</button>' : ''}
+      <button class="btn ghost sm" id="expJ">匯出 JSON</button>
+      <label class="btn ghost sm">匯入 JSON（依姓名合併）<input type="file" accept=".json,application/json" hidden id="impJ"></label>
+    </div>
+    <div class="tw" style="max-height:48vh;overflow:auto"><table class="edgrid"><thead><tr><th class="nmc" style="text-align:left;padding-left:8px">姓名／職稱</th>${head}</tr></thead><tbody>${body || '<tr><td class="nmc n" colspan="32">尚無人員，請新增</td></tr>'}</tbody></table></div>
+    <div style="margin-top:14px;display:flex;gap:10px"><button class="btn" id="edSave">💾 儲存班表</button><button class="btn ghost" data-close>取消</button></div>`;
+  const E2 = S.ed;
+  $('#edBody').onclick = e => {
+    const c = e.target.closest('td.c[data-r]');
+    if(c){ const p = E2.staff[+c.dataset.r], d = +c.dataset.d; p.work[d-1] = p.work[d-1] === 1 ? 0 : 1;
+      c.textContent = p.work[d-1] === 1 ? '●' : '休'; c.classList.toggle('off', p.work[d-1] !== 1); return; }
+    const df = e.target.closest('[data-def]'); if(df){ const p = E2.staff[+df.dataset.def];
+      p.work = Array.from({length:31}, (_,i) => (i < n && dow(`${E2.ym}-${pad(i+1)}`) !== 0) ? 1 : 0); renderEditor(); return; }
+    const rm = e.target.closest('[data-rm]'); if(rm){ E2.staff.splice(+rm.dataset.rm,1); renderEditor(); return; }
+    const z = e.target.closest('[data-zoom]'); if(z) viewImg(`${E2.store}　${E2.ym} 班表`, E2.images[+z.dataset.zoom].data);
+  };
+  $('#edBody').onchange = e => { const t = e.target; if(t.dataset && t.dataset.f){ E2.staff[+t.dataset.r][t.dataset.f] = t.value.trim(); } };
+  $('#addP').onclick = () => { const nm = $('#newName').value.trim(), ti = $('#newTitle').value.trim();
+    if(!nm){ toast('請輸入姓名'); return; } E2.staff.push({name:nm, title:ti||'諮詢師', work:Array(31).fill(0)}); renderEditor(); };
+  if($('#fillP')) $('#fillP').onclick = () => {
+    const seen = new Set(E2.staff.map(p => p.name)); let added = 0;
+    const tt = {}; S.rows.forEach(r => { if(r.consultant && r.title) tt[r.consultant] = r.title; });
+    Object.keys(tt).forEach(nm => { if(!seen.has(nm) && TITLES.includes(tt[nm])){ E2.staff.push({name:nm,title:tt[nm],work:Array(31).fill(0)}); added++; } });
+    toast(added ? `已帶入 ${added} 位（班表為空白，請對照截圖勾選）` : '預約表裡沒有新的人員'); renderEditor();
+  };
+  $('#expJ').onclick = () => { const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify({store:E2.store,ym:E2.ym,staff:E2.staff},null,1)],{type:'application/json'}));
+    a.download = `班表_${E2.store}_${E2.ym}.json`; a.click(); };
+  $('#impJ').onchange = async e => { const f = e.target.files[0]; if(!f) return;
+    try{ const j = JSON.parse(await f.text()); const arr = Array.isArray(j) ? j : j.staff;
+      if(!Array.isArray(arr)) throw new Error('格式不符');
+      let add = 0, upd = 0;
+      arr.forEach(p => { const row = { name:String(p.name).trim(), title:String(p.title||'').trim(), work:Array.from({length:31},(_,i)=>p.work&&p.work[i]===1?1:0) };
+        const ix = E2.staff.findIndex(x => x.name === row.name); if(ix >= 0){ E2.staff[ix] = row; upd++; } else { E2.staff.push(row); add++; } });
+      renderEditor(); toast(`已匯入：新增 ${add} 位、更新 ${upd} 位，請確認後按儲存`);
+    }catch(err){ toast('匯入失敗：'+err.message); } };
+  $('#edSave').onclick = async () => {
+    const staff = E2.staff.filter(p => p.name);
+    const rec = { ...(S.sched[schedKey(E2.store,E2.ym)]||{}), store:E2.store, ym:E2.ym, staff, savedAt:new Date().toISOString() };
+    try{ await Storage.set(schedKey(E2.store,E2.ym), rec); S.sched[schedKey(E2.store,E2.ym)] = rec; toast('班表已儲存');
+      document.querySelectorAll('.overlay.show').forEach(o => o.classList.remove('show'));
+      if(S.adminOK && !$('#viewAdmin').hidden) renderSchedTab(); }
+    catch(err){ console.error(err); toast('儲存失敗：'+err.message); }
+  };
+}
 
-    function resetDateFilter() {
-        document.getElementById('filterStartDate').value = '';
-        document.getElementById('filterEndDate').value = '';
-        updateDashboard(null, null);
-    }
-
-    // 監聽 Excel 檔案上傳
-    document.getElementById('excelFileInput').addEventListener('change', function(e) {
-        const file = e.target.files[0];
-        if (!file) return;
-
-        document.getElementById('fileStatusText').innerText = `已載入檔案：${file.name}`;
-        const reader = new FileReader();
-        reader.onload = function(evt) {
-            const data = new Uint8Array(evt.target.result);
-            const workbook = XLSX.read(data, { type: 'array' });
-            const sheet = workbook.Sheets[workbook.SheetNames[0]];
-            const jsonRows = XLSX.utils.sheet_to_json(sheet, { defval: '' });
-            allAppointments = parseRows(jsonRows);
-
-            const dates = allAppointments.map(r => r.date).filter(Boolean).sort();
-            if (dates.length > 0) {
-                document.getElementById('filterStartDate').value = dates[0];
-                document.getElementById('filterEndDate').value = dates[dates.length - 1];
-            }
-            updateDashboard(dates[0], dates[dates.length - 1]);
-        };
-        reader.readAsArrayBuffer(file);
-    });
-
-    window.addEventListener('DOMContentLoaded', () => {
-        document.getElementById('fileStatusText').innerText = '請點選左側按鈕匯入預約明細 Excel 檔案';
-        document.getElementById('dailyListContainer').innerHTML = `
-            <div style="background:white; border-radius:12px; padding:45px 20px; text-align:center; color:#8C7B7B; border:1px solid #EADCDC;">
-                <p style="font-size:1.1rem; margin-bottom:10px;">尚未匯入 Excel 檔案</p>
-                <p style="font-size:0.88rem;">請點選上方「上傳 / 切換 Excel 檔案」載入報表即可呈現完整總覽分析！</p>
-            </div>
-        `;
-    });
+/* =====================================================================
+ * 共用：關閉彈窗、路由、啟動
+ * ===================================================================== */
+document.addEventListener('click', e => {
+  if(e.target.matches('[data-close]') || e.target.classList.contains('overlay')) e.target.closest('.overlay').classList.remove('show');
+});
+document.addEventListener('keydown', e => { if(e.key === 'Escape') document.querySelectorAll('.overlay.show').forEach(o => o.classList.remove('show')); });
+function renderStorageTag(){
+  const cloud = Storage.mode === 'cloud', txt = cloud ? '☁ 雲端儲存（多人共用）' : '💾 本機儲存（僅此電腦）';
+  ['#storageTag','#storageTagMain'].forEach(id => { const e = $(id); if(e){ e.textContent = txt; e.className = 'mode-tag ' + (cloud ? 'cloud' : ''); } });
+  const w = [];
+  if(!cloud && !FIREBASE_CONFIG) w.push('<div class="alert warn2">⚠ 目前是<b>本機儲存</b>：在這裡設定的職稱目標與班表截圖只會存在這台電腦的瀏覽器，<b>其他人看不到</b>。要多人共用，請依指引設定 Firebase（檔案開頭的 <code>FIREBASE_CONFIG</code>）。</div>');
+  if(!cloud && FIREBASE_CONFIG) w.push(`<div class="alert err">✖ 雲端連線失敗，已改用本機儲存（${esc(Storage.initError || '未知原因')}）。目前的設定不會同步給其他人。</div>`);
+  if(S.loadErr) w.push(`<div class="alert err">✖ 讀取資料失敗：${esc(S.loadErr)}。若是 Firestore 權限問題，請檢查規則是否允許 <code>apptRateTool</code> 集合讀寫。</div>`);
+  const sw = $('#storageWarn'); if(sw) sw.innerHTML = w.join('');
+}
+function nav(adm){ if((location.hash === '#admin') === adm) route(); else location.hash = adm ? '#admin' : ''; }
+$('#goAdmin').onclick = () => nav(true);
+$('#goMain').onclick = () => nav(false);
+$('#testConn').onclick = async () => {
+  try{ const ok = await Storage.test(); toast(ok ? `${Storage.mode==='cloud'?'雲端':'本機'}儲存讀寫正常` : '讀寫測試失敗'); }
+  catch(e){ console.error(e); toast('讀寫測試失敗：' + (e.message||e)); }
+};
+function route(){
+  document.querySelectorAll('.overlay.show').forEach(o => o.classList.remove('show'));
+  const adm = location.hash === '#admin';
+  $('#viewMain').hidden = adm; $('#viewAdmin').hidden = !adm;
+  renderStorageTag();
+  if(adm) renderAdmin(); else { S.adminOK = false; refresh(); }
+}
+window.addEventListener('hashchange', route);
+(async function init(){
+  try{ await Storage.init(); } catch(e){ console.error(e); }
+  try{ await loadSettings(); }
+  catch(e){ console.error(e); S.settings = defaultSettings(); S.loadErr = e.message || String(e); }
+  route();
+})();
 </script>
 </body>
 </html>

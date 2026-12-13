@@ -125,6 +125,7 @@ table.cfg input[type=number]{width:74px;text-align:center}
 .edtop{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-start;margin-bottom:14px}
 .edimg{max-height:38vh;max-width:100%;border:1px solid var(--line);border-radius:8px;cursor:zoom-in}
 #imgModal{z-index:60}
+.flag{background:#FFF3C4!important;border-color:#E0A030!important}
 .th{display:inline-block;position:relative;margin:2px 6px 2px 0}
 .th .x{position:absolute;top:-6px;right:-6px;width:18px;height:18px;border-radius:50%;border:none;background:#B83A2E;color:#fff;font-size:12px;line-height:18px;padding:0}
 .alert{border-radius:10px;padding:11px 16px;margin-bottom:14px;font-size:.9rem;line-height:1.7}
@@ -183,6 +184,7 @@ table.cfg input[type=number]{width:74px;text-align:center}
   <div class="mbody" id="edBody"></div>
 </div></div>
 <button class="fab" onclick="window.scrollTo({top:0,behavior:'smooth'})" title="回頂部">↑</button>
+<div id="busy" class="alert warn2" hidden style="position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:90;box-shadow:var(--shadow);max-width:90vw"></div>
 <div id="toast"></div>
 
 <script>
@@ -192,6 +194,10 @@ table.cfg input[type=number]{width:74px;text-align:center}
  * ===================================================================== */
 const STORES = ['台北仁愛','桃園中正','新竹光明','台中向上','台中崇德','高雄巨蛋'];
 const TITLES = ['店副理','業務副理','諮詢主任','諮詢師','醫美師','護理諮詢主任'];
+const TITLE_ORDER = ['店副理','業務副理','諮詢主任','護理諮詢主任','諮詢師','醫美師'];   // 班表排序
+const sortStaff = arr => arr.map((p,i) => [p,i]).sort((a,b) => {
+  const ra = TITLE_ORDER.indexOf(a[0].title), rb = TITLE_ORDER.indexOf(b[0].title);
+  return (ra<0?99:ra) - (rb<0?99:rb) || a[1] - b[1]; }).map(x => x[0]);
 const DEFAULT_TARGET = 4;          // 尚未設定時的暫代門檻（請到管理頁調整）
 const FIREBASE_CONFIG = {          // 多人共用：資料存在 Firebase（專案 megaia-medical-dashboard，集合 apptRateTool）
   apiKey: "AIzaSyDZkZCIk5UWBd-UnHmMCXr1BqTYZPZCkgA",
@@ -224,6 +230,7 @@ function listDates(a,b){ const out=[]; for(let d=a; d<=b; d=addDays(d,1)) out.pu
 function pct(a,b){ return b > 0 ? (Math.round(a/b*1000)/10) + '%' : '—'; }
 function rcls(a,b){ if(!(b>0)) return 'n'; const r=a/b; return r>=1 ? 'g' : r>=.8 ? 'a' : 'r'; }
 function localDate(iso){ const d = new Date(iso); return isNaN(d) ? '' : `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`; }
+function busy(msg){ const b = $('#busy'); if(!b) return; b.hidden = !msg; b.textContent = msg || ''; }
 function toast(msg){ const t=$('#toast'); t.textContent=msg; t.classList.add('show'); clearTimeout(toast._t); toast._t=setTimeout(()=>t.classList.remove('show'),2600); }
 
 /* 各種日期格式 → YYYY-MM-DD（2026-12-01 / 2026/12/1 / Excel 序號 / Date / 民國年） */
@@ -719,24 +726,30 @@ async function renderSchedTab(){
       <td><label class="btn sm">${a.length?'追加／重傳':'上傳截圖'}<input type="file" accept="image/*" multiple hidden data-up="${i}"></label>
         <button class="btn ghost sm" data-edit="${i}">✏ ${ef?'校對班表':'建立班表'}</button></td></tr>`; }).join('')}
     </tbody></table></div>
-    <p class="hint" style="margin-top:12px">上班日只能由「班表資料」計算：截圖上傳後請按「校對班表」對照截圖確認每人哪天上班（● 上班／休 休假；有「休」字、圓點下方帶三角形都算休；圓點加公事包暫算上班）。<br>
+    <p class="hint" style="margin-top:12px">上傳截圖後，系統會自動辨識每個人的姓名、職稱與上班／休假（● 上班／休 休假；圓點下方帶三角形算休；圓點加公事包暫算上班），並開啟確認畫面，確認後按「確認，建立班表」即完成。<br>
     同一間店分成兩張圖時，一次選兩張一起上傳即可，人員會合併在同一份班表。</p></div>`;
   $('#admMonth').onchange = e => { if(e.target.value){ S.adminMonth = e.target.value; renderSchedTab(); } };
   document.querySelectorAll('[data-view]').forEach(im => im.onclick = () => { const [i,j] = im.dataset.view.split(':').map(Number); viewImg(`${STORES[i]}　${ym} 班表`, imgs[i][j].data); });
   document.querySelectorAll('[data-up]').forEach(inp => inp.onchange = async e => {
     const files = [...e.target.files]; if(!files.length) return; const s = STORES[+inp.dataset.up];
+    const recognized = [];
     try{
       const old = await loadSched(s, ym);
       const rec = { ...(old||{}), store:s, ym, imgs:[...((old&&old.imgs)||[])] };
       for(const [k,f] of files.entries()){
+        const tag = files.length > 1 ? `（第 ${k+1}/${files.length} 張）` : '';
+        busy(`上傳並辨識班表${tag}…第一次使用需下載文字辨識模組，約需數十秒`);
+        try{ recognized.push(await Reader.read(f, s, ym, m => busy(`辨識班表${tag}：${m}`))); }
+        catch(err){ console.error(err); recognized.push({ rows:[], warns:['自動辨識失敗：' + (err.message||err) + '。請手動建立班表。'], skipped:0 }); }
         const data = await compressImage(f), id = Date.now().toString(36) + k, at = new Date().toISOString();
         await Storage.set(imgKey(s,ym,id), { data, name:f.name }); S.imgs[imgKey(s,ym,id)] = { data, name:f.name };
         rec.imgs.push({ id, at, name:f.name });
       }
       await Storage.set(schedKey(s,ym), rec); S.sched[schedKey(s,ym)] = rec;
-      toast(`${s} ${ym} 已上傳 ${files.length} 張截圖`); await renderSchedTab();
-      const ef = effSched(s,ym); if(!ef || ef.seed) openEditor(s, ym);
-    }catch(err){ console.error(err); toast('上傳失敗：' + err.message); }
+      busy(''); toast(`${s} ${ym} 已上傳 ${files.length} 張截圖`); await renderSchedTab();
+      await openEditor(s, ym, recognized);
+    }catch(err){ busy(''); console.error(err); toast('上傳失敗：' + err.message); }
+    e.target.value = '';
   });
   document.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => openEditor(STORES[+b.dataset.edit], ym));
   document.querySelectorAll('[data-delimg]').forEach(b => b.onclick = async () => {
@@ -751,7 +764,7 @@ async function renderSchedTab(){
   });
 }
 function viewImg(title, src){ $('#imTitle').textContent = title; $('#imImg').src = src; $('#imgModal').classList.add('show'); }
-function compressImage(file, maxW = 1500){
+function compressImage(file, maxW = 1800){
   return new Promise((res,rej) => {
     const img = new Image(), url = URL.createObjectURL(file);
     img.onload = () => {
@@ -771,10 +784,254 @@ function compressImage(file, maxW = 1500){
   });
 }
 
+/* =====================================================================
+ * 班表截圖自動辨識
+ *  1) 在瀏覽器內找出表格格線 → 逐格判斷 ● 上班 / 休 / 圓點+三角形(休) / 圓點+公事包(上班)
+ *  2) 姓名-職稱用 Tesseract.js（繁中）文字辨識，再對照預約表/歷史班表的人名校正
+ *  辨識不確定的欄位會標黃色，請對照截圖確認後再儲存
+ * ===================================================================== */
+const Reader = (() => {
+  const TESS_URL = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
+  const LANG_PATH = 'https://cdn.jsdelivr.net/npm/@tesseract.js-data/chi_tra@1.0.0/4.0.0_best_int';
+  const T_ALL = TITLES.concat(['店務副理']);
+
+  function loadImage(src){
+    return new Promise((res,rej) => {
+      const img = new Image(), isFile = typeof src !== 'string', url = isFile ? URL.createObjectURL(src) : src;
+      img.onload = () => { if(isFile) URL.revokeObjectURL(url); res(img); };
+      img.onerror = () => rej(new Error('圖片無法讀取'));
+      img.src = url;
+    });
+  }
+  function cluster(xs, gap = 2){
+    const out = []; let cur = [];
+    xs.forEach(x => { if(cur.length && x - cur[cur.length-1] > gap){ out.push(cur); cur = []; } cur.push(x); });
+    if(cur.length) out.push(cur);
+    return out.map(c => c.reduce((a,b) => a+b, 0) / c.length);
+  }
+  function modeDiff(arr, lo, hi){
+    const ds = []; for(let i=1;i<arr.length;i++){ const d = arr[i]-arr[i-1]; if(d >= lo && d <= hi) ds.push(d); }
+    if(!ds.length) return 0;
+    let best = 0, bestN = -1;
+    ds.forEach(d => { const n = ds.filter(e => Math.abs(e-d) <= 1.5).length; if(n > bestN){ bestN = n; best = d; } });
+    const grp = ds.filter(e => Math.abs(e-best) <= 1.5); return grp.reduce((a,b)=>a+b,0)/grp.length;
+  }
+
+  /* ---------- 格線與逐格判斷 ---------- */
+  function analyze(img, ym){
+    const W = img.naturalWidth || img.width, H = img.naturalHeight || img.height;
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+    const cx = cv.getContext('2d', {willReadFrequently:true}); cx.fillStyle = '#fff'; cx.fillRect(0,0,W,H); cx.drawImage(img,0,0);
+    const px = cx.getImageData(0,0,W,H).data, warns = [];
+    const dark = i => px[i] < 90 && px[i+1] < 90 && px[i+2] < 90;
+    const line = i => { const r=px[i],g=px[i+1],b=px[i+2]; return r>=185&&r<=245&&g>=185&&g<=245&&b>=185&&b<=245&&Math.abs(r-g)<14&&Math.abs(g-b)<14; };
+    const N = monthDays(ym);
+
+    // A. 表頭下方的黑色粗線 = 人員列起點
+    let top = -1;
+    for(let y=0;y<H;y++){ let c=0; for(let x=0;x<W;x++) if(dark((y*W+x)*4)) c++; if(c > W*.6){ top = y; break; } }
+    if(top < 0){ top = 0; warns.push('找不到表頭下方的黑色分隔線，已假設整張圖都是人員列（請確認截圖有包含日期表頭）'); }
+    else { for(;top<H;top++){ let c=0; for(let x=0;x<W;x++) if(dark((top*W+x)*4)) c++; if(c <= W*.3) break; } }
+    const bh = H - top; if(bh < 40) throw new Error('截圖太小，找不到人員列');
+
+    // B. 直線 → 以等間距格網補齊被淡色底（週末）蓋掉的線
+    const vx = [];
+    for(let x=0;x<W;x++){ let c=0; for(let y=top+2;y<H-1;y++) if(line((y*W+x)*4)) c++; if(c/(bh-3) > .6) vx.push(x); }
+    const V = cluster(vx);
+    let s = modeDiff(V, 12, 120);
+    if(!s) throw new Error('找不到日期欄位的格線，請確認截圖完整且未縮得太小');
+    // 以最右邊的線為基準，找出落在等間距格網上的線
+    const ref = V[V.length-1];
+    let chain = V.filter(x => { const k = (ref-x)/s; return Math.abs(k-Math.round(k)) < .14; });
+    if(chain.length >= 3){   // 回歸修正 s
+      const ks = chain.map(x => Math.round((ref-x)/s)), n = chain.length;
+      const mk = ks.reduce((a,b)=>a+b,0)/n, mx = chain.reduce((a,b)=>a+b,0)/n;
+      const num = ks.reduce((a,k,i)=>a+(k-mk)*(chain[i]-mx),0), den = ks.reduce((a,k)=>a+(k-mk)**2,0);
+      if(den) s = Math.abs(num/den);
+    }
+    let right = ref;
+    if(W - ref > s*.6) right = ref + Math.round((W-ref)/s)*s;
+    const left = right - N*s;
+    const hasLeft = chain.some(x => Math.abs(x-left) < s*.2);
+    if(!hasLeft) warns.push(`偵測到的欄位數可能與 ${ym} 的 ${N} 天不符，請確認截圖是整個月份且左右沒被裁切`);
+    const colX = Array.from({length:N+1}, (_,i) => left + i*s);
+
+    // C. 橫線 → 人員列
+    const hx = [];
+    for(let y=top+3;y<H-1;y++){ let c=0, n=0; for(let x=Math.round(left)+2;x<Math.round(right)-2;x+=2){ n++; if(line((y*W+x)*4)) c++; } if(c/n > .45) hx.push(y); }
+    const Hs = cluster(hx);
+    const r = modeDiff([top].concat(Hs), 20, 200) || modeDiff(Hs, 20, 200) || 47;
+    const bounds = [top].concat(Hs.filter(y => y - top > r*.4));
+    if(H - bounds[bounds.length-1] > r*.6) bounds.push(H);
+    const k = s / 33.2, k2 = k*k;
+
+    // D. 逐格判斷
+    const rows = [];
+    for(let i=0;i<bounds.length-1;i++){
+      const y0 = Math.round(bounds[i]) + Math.max(2, Math.round(3*k)), y1 = Math.round(bounds[i+1]) - Math.max(2, Math.round(3*k));
+      if(y1 - y0 < 12) continue;
+      const work = [], marks = [], inkCells = [];
+      for(let d=0; d<N; d++){
+        const x0 = Math.round(colX[d]) + Math.max(2, Math.round(3*k)), x1 = Math.round(colX[d+1]) - Math.max(2, Math.round(3*k));
+        // 背景色 = 最常出現的顏色
+        const hist = new Map();
+        for(let y=y0;y<y1;y+=2) for(let x=x0;x<x1;x+=2){ const j=(y*W+x)*4, key=(px[j]>>3)*1024+(px[j+1]>>3)*32+(px[j+2]>>3); hist.set(key,(hist.get(key)||0)+1); }
+        let bk = 0, bn = -1; hist.forEach((n,key) => { if(n > bn){ bn = n; bk = key; } });
+        const br = ((bk>>10)&31)*8+4, bg = ((bk>>5)&31)*8+4, bb = (bk&31)*8+4;
+        let n=0, mnx=1e9, mxx=-1, mny=1e9, mxy=-1, dn=0, dmnx=1e9, dmxx=-1, dmny=1e9, dmxy=-1;
+        for(let y=y0;y<y1;y++) for(let x=x0;x<x1;x++){
+          const j=(y*W+x)*4;
+          if(dark(j)){ dn++; if(x<dmnx)dmnx=x; if(x>dmxx)dmxx=x; if(y<dmny)dmny=y; if(y>dmxy)dmxy=y; continue; }
+          if(Math.abs(px[j]-br)+Math.abs(px[j+1]-bg)+Math.abs(px[j+2]-bb) > 30){ n++; if(x<mnx)mnx=x; if(x>mxx)mxx=x; if(y<mny)mny=y; if(y>mxy)mxy=y; }
+        }
+        const bw = mxx-mnx+1, bhh = mxy-mny+1, fill = n>0 ? n/(bw*bhh) : 0;
+        const isDot = n >= 45*k2 && fill >= .6 && bw >= 7*k && bhh >= 7*k && bw/bhh > .7 && bw/bhh < 1.4;
+        let mark = '';
+        if(dn >= 10*k2) mark = dn >= 52*k2 ? 'case' : 'tri';       // 三角形(休) / 公事包(上班)
+        work.push(mark === 'case' || (isDot && mark !== 'tri') ? 1 : 0); marks.push(mark); inkCells.push(n > 12*k2 || dn >= 10*k2 ? 1 : 0);
+      }
+      if(inkCells.reduce((a,b)=>a+b,0) < Math.max(3, N*.3)) continue;    // 空白列／表尾
+      rows.push({ y0, y1, work, marks });
+    }
+    if(!rows.length) throw new Error('沒有辨識到任何人員列');
+    return { cv, rows, nameX1: Math.round(left) - 3, N, s, warns };
+  }
+
+  /* ---------- 文字辨識 ---------- */
+  function loadScript(url){
+    return new Promise((res,rej) => { if(window.Tesseract) return res(); const e = document.createElement('script'); e.src = url; e.onload = res; e.onerror = () => rej(new Error('無法載入文字辨識模組（需要網路）')); document.head.appendChild(e); });
+  }
+  let workerP = null;
+  function getWorker(){
+    if(!workerP) workerP = (async () => {
+      await loadScript(TESS_URL);
+      const w = await Tesseract.createWorker('chi_tra', 1, { langPath: LANG_PATH, gzip: true });
+      await w.setParameters({ tessedit_pageseg_mode: '7' });
+      return w;
+    })().catch(e => { workerP = null; throw e; });
+    return workerP;
+  }
+  function cropCanvas(cv, x0, y0, x1, y1, scale = 3){
+    const c = document.createElement('canvas'); c.width = Math.max(1,(x1-x0)*scale); c.height = Math.max(1,(y1-y0)*scale);
+    const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.fillStyle = '#fff'; g.fillRect(0,0,c.width,c.height);
+    g.drawImage(cv, x0, y0, x1-x0, y1-y0, 0, 0, c.width, c.height); return c;
+  }
+  async function ocrRows(A, wlChars, progress){
+    const w = await getWorker();
+    const crops = A.rows.map(r => cropCanvas(A.cv, 2, r.y0, A.nameX1, r.y1));
+    const free = [], wl = [];
+    await w.setParameters({ tessedit_char_whitelist: '' });
+    for(let i=0;i<crops.length;i++){ progress && progress(`辨識姓名／職稱 ${i+1}/${crops.length}…`); free.push((await w.recognize(crops[i])).data.text); }
+    if(wlChars){
+      await w.setParameters({ tessedit_char_whitelist: wlChars });
+      for(let i=0;i<crops.length;i++){ progress && progress(`校正姓名 ${i+1}/${crops.length}…`); wl.push((await w.recognize(crops[i])).data.text); }
+      await w.setParameters({ tessedit_char_whitelist: '' });
+    }
+    return { free, wl };
+  }
+  function lev(a,b){
+    const m=a.length,n=b.length; if(!m) return n; if(!n) return m;
+    let prev = Array.from({length:n+1},(_,j)=>j);
+    for(let i=1;i<=m;i++){ const cur=[i]; for(let j=1;j<=n;j++) cur[j]=Math.min(prev[j]+1,cur[j-1]+1,prev[j-1]+(a[i-1]===b[j-1]?0:1)); prev=cur; }
+    return prev[n];
+  }
+  function normTitle(t){
+    t = (t||'').replace(/\s+/g,''); if(!t) return { t:'', d:9 };
+    let best = null; for(const c of T_ALL){ const d = lev(t,c); if(!best || d < best.d) best = { t:c, d }; }
+    return best.d <= Math.max(1, Math.floor(best.t.length/3)) ? best : { t:'', d:9 };
+  }
+  function splitLabel(text){
+    const c = (text||'').replace(/\s+/g,''); const i = c.search(/[-－—–﹣]/);
+    if(i >= 0) return { name:c.slice(0,i), title:c.slice(i+1) };
+    for(const t of [...T_ALL].sort((a,b)=>b.length-a.length)) if(c.endsWith(t)) return { name:c.slice(0,-t.length), title:t };
+    return { name:c, title:'' };
+  }
+  function nameScore(cand, s){ if(!s) return 0; let m=0; for(let i=0;i<Math.min(cand.length,s.length);i++) if(cand[i]===s[i]) m++; return m / cand.length; }
+
+  async function buildCandidates(store, ym){
+    const C = new Map();
+    const add = (n,t) => { if(n && !isStoreAcct(n)) { if(!C.has(n) || (t && !C.get(n))) C.set(n, t||''); } };
+    if(S.rows.length && S.store === store) S.rows.forEach(r => add(r.consultant, r.title));
+    const y = +ym.slice(0,4), m = +ym.slice(5,7);
+    for(let d=-4; d<=1; d++){
+      const dt = new Date(y, m-1+d, 1), key = `${dt.getFullYear()}-${pad(dt.getMonth()+1)}`;
+      const rec = await loadSched(store, key); const ef = effSched(store, key);
+      (rec && rec.staff || (ef && ef.staff) || []).forEach(p => add(p.name, p.title));
+    }
+    S.settings.deputyNames.forEach(n => add(n, '店副理'));
+    return C;
+  }
+
+  async function read(src, store, ym, progress){
+    progress && progress('分析截圖格線…');
+    const img = await loadImage(src);
+    const A = analyze(img, ym);
+    const warns = [...A.warns];
+    const C = await buildCandidates(store, ym);
+    let ocr = null;
+    try{
+      const wl = new Set(['-','－']); T_ALL.forEach(t => [...t].forEach(ch => wl.add(ch))); C.forEach((_,n) => [...n].forEach(ch => wl.add(ch)));
+      ocr = await ocrRows(A, C.size ? [...wl].join('') : '', progress);
+    }catch(e){ console.warn(e); warns.push('文字辨識沒有執行（' + (e.message||e) + '），姓名／職稱請手動輸入；上班日已自動辨識。'); }
+
+    // 逐列解析
+    const items = A.rows.map((r,i) => {
+      const f = ocr ? splitLabel(ocr.free[i]) : { name:'', title:'' }, w = ocr && ocr.wl.length ? splitLabel(ocr.wl[i]) : { name:'', title:'' };
+      const t1 = normTitle(f.title), t2 = normTitle(w.title), tt = t2.d < t1.d ? t2 : t1;
+      return { r, f, w, tt, scores: [] };
+    });
+    // 名字配對（一人只配一列，分數高者優先）
+    const pairs = [];
+    items.forEach((it,i) => C.forEach((ct,cn) => {
+      let sc = Math.max(nameScore(cn, it.f.name), nameScore(cn, it.w.name));
+      if(sc < 2/3 && it.w.name.length === 1 && cn.startsWith(it.w.name)) sc = Math.max(sc, .34);      // 白名單只剩第一個字
+      if(sc >= .34) pairs.push({ i, cn, ct, sc: sc + (ct && ct === it.tt.t ? .05 : 0) });
+    }));
+    pairs.sort((a,b) => b.sc - a.sc);
+    const usedRow = new Set(), usedName = new Set(), pick = {};
+    pairs.forEach(p => { if(usedRow.has(p.i) || usedName.has(p.cn)) return;
+      const tie = pairs.filter(q => q.i === p.i && !usedName.has(q.cn) && q.cn !== p.cn && Math.abs(q.sc - p.sc) < .01).length;
+      pick[p.i] = { ...p, tie: tie > 0 }; usedRow.add(p.i); usedName.add(p.cn); });
+
+    let skipped = 0;
+    const rows = items.map((it,i) => {
+      const pk = pick[i]; let name, title = it.tt.t, flagName = false, flagTitle = false;
+      if(pk){
+        name = pk.cn; flagName = pk.sc < 2/3 || pk.tie;
+        const ct = pk.ct;
+        if(ct && (!title || lev(title, ct) <= 1)) { title = ct; } else if(ct && title && ct !== title) flagTitle = true;
+        if(!ct && it.tt.d > 0) flagTitle = true;
+      } else {
+        name = (it.f.name.length >= 2 && it.f.name.length <= 4) ? it.f.name : ''; flagName = true;
+        if(it.tt.d > 0) flagTitle = true;
+      }
+      if(!title){ flagTitle = true; }
+      return { name, title, work: it.r.work.concat(Array(31 - it.r.work.length).fill(0)), flagName, flagTitle, marks: it.r.marks, skip: title === '店務副理' };
+    });
+    rows.forEach(r => { if(r.skip) skipped++; });
+    const cases = []; rows.forEach(r => r.marks.forEach((m,d) => { if(m === 'case' && !r.skip) cases.push(`${r.name||'?'} ${d+1}日`); }));
+    if(cases.length) warns.push(`有公事包圖示（暫算上班）：${cases.join('、')}`);
+    return { rows, warns, skipped, N: A.N };
+  }
+  return { read, buildCandidates };
+})();
+
 /* ---------- 班表編輯器 ---------- */
-async function openEditor(store, ym){
+function mergeRecognized(E, recs){
+  let add = 0, upd = 0, skipped = 0; const warns = [];
+  recs.forEach(r => { (r.warns||[]).forEach(w => warns.push(w)); skipped += r.skipped || 0;
+    r.rows && r.rows.forEach(row => { if(row.skip) return;
+      const obj = { name: row.name, title: row.title, work: row.work, _fn: row.flagName, _ft: row.flagTitle };
+      const ix = row.name ? E.staff.findIndex(x => x.name === row.name) : -1;
+      if(ix >= 0){ E.staff[ix] = obj; upd++; } else { E.staff.push(obj); add++; } }); });
+  E.staff = sortStaff(E.staff);
+  const flagged = E.staff.filter(p => p._fn || p._ft).length;
+  E.notes = { add, upd, skipped, flagged, warns };
+}
+async function openEditor(store, ym, recognized){
   const cur = effSched(store, ym), rec = await loadSched(store, ym);
-  S.ed = { store, ym, images: await getImages(rec), staff: JSON.parse(JSON.stringify(cur ? cur.staff : [])) };
+  S.ed = { store, ym, images: await getImages(rec), staff: sortStaff(JSON.parse(JSON.stringify(cur ? cur.staff : []))), notes: null };
+  if(recognized && recognized.length) mergeRecognized(S.ed, recognized);
   renderEditor(); $('#edModal').classList.add('show');
 }
 function renderEditor(){
@@ -783,13 +1040,17 @@ function renderEditor(){
   const days = Array.from({length:31}, (_,i) => i+1);
   const head = days.map(d => { const ok = d <= n, w = ok ? dow(`${E.ym}-${pad(d)}`) : -1;
     return `<th class="${w===0||w===6?'wk':''}">${ok ? d+'<br><span style="font-weight:400">'+WK[w]+'</span>' : ''}</th>`; }).join('');
-  const body = E.staff.map((p,ri) => `<tr><td class="nmc"><input type="text" value="${esc(p.name)}" data-f="name" data-r="${ri}"> <input type="text" list="titleList" value="${esc(p.title)}" data-f="title" data-r="${ri}" style="width:84px">
+  const body = E.staff.map((p,ri) => `<tr><td class="nmc"><input type="text" class="${p._fn?'flag':''}" list="nameList" value="${esc(p.name)}" data-f="name" data-r="${ri}" placeholder="姓名"> <input type="text" class="${p._ft?'flag':''}" list="titleList" value="${esc(p.title)}" data-f="title" data-r="${ri}" style="width:84px" placeholder="職稱">
       <button class="btn ghost sm" data-def="${ri}" title="除週日外全部排上班">預設</button> <button class="btn danger sm" data-rm="${ri}">✕</button></td>
     ${days.map(d => { if(d > n) return '<td class="c void"></td>'; const w = dow(`${E.ym}-${pad(d)}`), on = p.work[d-1] === 1;
       return `<td class="c ${on?'':'off'} ${w===0?'sun':''}" data-r="${ri}" data-d="${d}">${on?'●':'休'}</td>`; }).join('')}</tr>`).join('');
   const canFill = S.rows.length && S.store === E.store;
   $('#edBody').innerHTML = `
+    <datalist id="nameList">${[...new Set([...(S.rows.length && S.store===E.store ? S.rows.map(r=>r.consultant) : []), ...E.staff.map(p=>p.name)])].filter(n=>n && !isStoreAcct(n)).map(n=>`<option value="${esc(n)}">`).join('')}</datalist>
     <datalist id="titleList">${TITLES.concat(['店務副理','其他']).map(t=>`<option value="${t}">`).join('')}</datalist>
+    ${E.notes ? `<div class="alert ${E.notes.flagged || E.notes.warns.length ? 'warn2' : 'warn2'}" style="margin-bottom:12px"><b>已自動辨識班表</b>：新增 ${E.notes.add} 位、更新 ${E.notes.upd} 位${E.notes.skipped ? `，略過 ${E.notes.skipped} 位不計算職稱（如店務副理）` : ''}。
+      ${E.notes.flagged ? `<br>👉 <b>${E.notes.flagged} 位的姓名或職稱辨識不確定（黃色欄位）</b>，請對照截圖修正。` : '<br>姓名與職稱看起來都正確。'}
+      <br>請對照截圖確認上班日無誤後，按下方「確認，建立班表」。${E.notes.warns.map(w => `<br>• ${esc(w)}`).join('')}</div>` : ''}
     <div class="edtop">${E.images.length ? `<div><div class="hint">班表截圖（共 ${E.images.length} 張，點圖放大）</div><div style="display:flex;gap:10px;flex-wrap:wrap">${E.images.map((m,i) => `<img class="edimg" data-zoom="${i}" src="${m.data}">`).join('')}</div></div>` : '<div class="hint">這個月還沒有上傳截圖。</div>'}
       <div class="hint" style="flex:1;min-width:260px;line-height:1.8">
         <b>如何校對</b>：對照截圖，點格子切換 ● 上班／休 休假。<br>
@@ -801,11 +1062,12 @@ function renderEditor(){
       <input type="text" id="newName" placeholder="姓名" style="width:100px"><input type="text" id="newTitle" list="titleList" placeholder="職稱" style="width:110px">
       <button class="btn ghost sm" id="addP">＋ 新增人員</button>
       ${canFill ? '<button class="btn ghost sm" id="fillP">從目前上傳的預約表帶入人員</button>' : ''}
+      ${E.images.length ? '<button class="btn ghost sm" id="reread">🔍 用截圖重新辨識</button>' : ''}
       <button class="btn ghost sm" id="expJ">匯出 JSON</button>
       <label class="btn ghost sm">匯入 JSON（依姓名合併）<input type="file" accept=".json,application/json" hidden id="impJ"></label>
     </div>
     <div class="tw" style="max-height:48vh;overflow:auto"><table class="edgrid"><thead><tr><th class="nmc" style="text-align:left;padding-left:8px">姓名／職稱</th>${head}</tr></thead><tbody>${body || '<tr><td class="nmc n" colspan="32">尚無人員，請新增</td></tr>'}</tbody></table></div>
-    <div style="margin-top:14px;display:flex;gap:10px"><button class="btn" id="edSave">💾 儲存班表</button><button class="btn ghost" data-close>取消</button></div>`;
+    <div style="margin-top:14px;display:flex;gap:10px"><button class="btn" id="edSave">✔ 確認，建立班表</button><button class="btn ghost" data-close>取消</button></div>`;
   const E2 = S.ed;
   $('#edBody').onclick = e => {
     const c = e.target.closest('td.c[data-r]');
@@ -816,14 +1078,21 @@ function renderEditor(){
     const rm = e.target.closest('[data-rm]'); if(rm){ E2.staff.splice(+rm.dataset.rm,1); renderEditor(); return; }
     const z = e.target.closest('[data-zoom]'); if(z) viewImg(`${E2.store}　${E2.ym} 班表`, E2.images[+z.dataset.zoom].data);
   };
-  $('#edBody').onchange = e => { const t = e.target; if(t.dataset && t.dataset.f){ E2.staff[+t.dataset.r][t.dataset.f] = t.value.trim(); } };
+  $('#edBody').onchange = e => { const t = e.target; if(t.dataset && t.dataset.f){ const p = E2.staff[+t.dataset.r]; p[t.dataset.f] = t.value.trim();
+      p[t.dataset.f === 'name' ? '_fn' : '_ft'] = false; t.classList.remove('flag');
+      if(t.dataset.f === 'title'){ E2.staff = sortStaff(E2.staff); renderEditor(); } } };
+  if($('#reread')) $('#reread').onclick = async () => {
+    try{ const recs = [];
+      for(const [i,m] of E2.images.entries()){ busy(`重新辨識第 ${i+1}/${E2.images.length} 張…`); recs.push(await Reader.read(m.data, E2.store, E2.ym, x => busy(`重新辨識第 ${i+1}/${E2.images.length} 張：${x}`))); }
+      busy(''); mergeRecognized(E2, recs); renderEditor(); }
+    catch(err){ busy(''); console.error(err); toast('重新辨識失敗：' + (err.message||err)); } };
   $('#addP').onclick = () => { const nm = $('#newName').value.trim(), ti = $('#newTitle').value.trim();
-    if(!nm){ toast('請輸入姓名'); return; } E2.staff.push({name:nm, title:ti||'諮詢師', work:Array(31).fill(0)}); renderEditor(); };
+    if(!nm){ toast('請輸入姓名'); return; } E2.staff.push({name:nm, title:ti||'諮詢師', work:Array(31).fill(0)}); E2.staff = sortStaff(E2.staff); renderEditor(); };
   if($('#fillP')) $('#fillP').onclick = () => {
     const seen = new Set(E2.staff.map(p => p.name)); let added = 0;
     const tt = {}; S.rows.forEach(r => { if(r.consultant && r.title) tt[r.consultant] = r.title; });
     Object.keys(tt).forEach(nm => { if(!seen.has(nm) && TITLES.includes(tt[nm])){ E2.staff.push({name:nm,title:tt[nm],work:Array(31).fill(0)}); added++; } });
-    toast(added ? `已帶入 ${added} 位（班表為空白，請對照截圖勾選）` : '預約表裡沒有新的人員'); renderEditor();
+    E2.staff = sortStaff(E2.staff); toast(added ? `已帶入 ${added} 位（班表為空白，請對照截圖勾選）` : '預約表裡沒有新的人員'); renderEditor();
   };
   $('#expJ').onclick = () => { const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([JSON.stringify({store:E2.store,ym:E2.ym,staff:E2.staff},null,1)],{type:'application/json'}));
@@ -834,10 +1103,10 @@ function renderEditor(){
       let add = 0, upd = 0;
       arr.forEach(p => { const row = { name:String(p.name).trim(), title:String(p.title||'').trim(), work:Array.from({length:31},(_,i)=>p.work&&p.work[i]===1?1:0) };
         const ix = E2.staff.findIndex(x => x.name === row.name); if(ix >= 0){ E2.staff[ix] = row; upd++; } else { E2.staff.push(row); add++; } });
-      renderEditor(); toast(`已匯入：新增 ${add} 位、更新 ${upd} 位，請確認後按儲存`);
+      E2.staff = sortStaff(E2.staff); renderEditor(); toast(`已匯入：新增 ${add} 位、更新 ${upd} 位，請確認後按儲存`);
     }catch(err){ toast('匯入失敗：'+err.message); } };
   $('#edSave').onclick = async () => {
-    const staff = E2.staff.filter(p => p.name);
+    const staff = sortStaff(E2.staff.filter(p => p.name)).map(({_fn,_ft,...p}) => p);
     const rec = { ...(S.sched[schedKey(E2.store,E2.ym)]||{}), store:E2.store, ym:E2.ym, staff, savedAt:new Date().toISOString() };
     try{ await Storage.set(schedKey(E2.store,E2.ym), rec); S.sched[schedKey(E2.store,E2.ym)] = rec; toast('班表已儲存');
       document.querySelectorAll('.overlay.show').forEach(o => o.classList.remove('show'));

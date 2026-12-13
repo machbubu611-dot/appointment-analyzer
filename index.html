@@ -79,6 +79,7 @@ details.day[open]>summary::before{content:"▾"}
 .prow .nm small{display:block;font-weight:400;color:var(--muted);font-size:.78rem}
 .badge{display:inline-block;padding:2px 10px;border-radius:12px;font-size:.8rem;font-weight:600}
 .b-over{background:#FDE7E3;color:#B8321F}.b-met{background:#DDF3E7;color:#1B7A4B}.b-warn{background:#FFF0D6;color:#A8620B}.b-off{background:#ECE8E8;color:#8C7B7B}
+.ntl{font-size:.78rem;color:#7A5410;white-space:nowrap;cursor:pointer;margin-left:2px}.ntl input{width:auto;vertical-align:-2px}
 .chips{display:flex;flex-wrap:wrap;gap:6px}
 .chip{border:1px solid var(--line);background:#fff;border-radius:7px;padding:3px 10px;font-size:.84rem;color:var(--text)}
 .chip:hover{background:var(--pl)}
@@ -380,7 +381,7 @@ function compute(store, start, end){
   const today = todayStr(), limit = S.arrivedToToday;
   const people = new Map();
   roster.forEach(p => people.set(p.name, { name:p.name, title:p.title, thr:getThr(store,p.title),
-    workDays:0, target:0, valid:0, cancel:0, arrived:0, arrDen:0, champ:0, over:0, met:0, warn:0 }));
+    workDays:0, target:0, valid:0, cancel:0, arrived:0, arrDen:0, champ:0, over:0, met:0, warn:0, exDays:0 }));
 
   const sa = {valid:0,cancel:0,arrived:0,arrDen:0}, saDay = {};
   rows.forEach(r => {                       // 店帳號（如「台北仁愛店」）：不列人員，但符合規則的預約仍計入整間店
@@ -398,8 +399,8 @@ function compute(store, start, end){
       const rec = sc && sc.staff.find(x => x.name === rp.name && inScope(x.name,x.title));
       if(!rec) return;                              // 該月不在班表 / 非計算職稱
       const P = people.get(rp.name);
-      const working = rec.work[di] === 1;
-      const thr = getThr(store, rec.title);
+      const working = rec.work[di] === 1, ex = !!rec.noTarget;   // ex = 新人不計目標
+      const thr = ex ? 0 : getThr(store, rec.title);
       const list = byKey.get(rp.name + '|' + d) || [];
       const valid = list.filter(x => !x.canceled), cx = list.filter(x => x.canceled);
       const arr = valid.filter(x => x.arrived).length;
@@ -408,16 +409,17 @@ function compute(store, start, end){
       if(countArr){ P.arrDen += valid.length; P.arrived += arr; }
       let status = null;
       if(working){
-        P.workDays++; P.target += thr;
-        status = valid.length > thr ? 'over' : valid.length === thr ? 'met' : 'warn';
-        P['over' === status ? 'over' : 'met' === status ? 'met' : 'warn']++;
+        P.workDays++; if(ex) P.exDays++;
+        if(!ex){ P.target += thr;
+          status = valid.length > thr ? 'over' : valid.length === thr ? 'met' : 'warn';
+          P['over' === status ? 'over' : 'met' === status ? 'met' : 'warn']++; }
       }
-      if(working || list.length) entries.push({ name:rp.name, title:rec.title, working, thr, valid, cx, arrived:arr, status, countArr });
+      if(working || list.length) entries.push({ name:rp.name, title:rec.title, working, ex, thr, valid, cx, arrived:arr, status, countArr });
       else offList.push(rp.name);
     });
-    const maxV = Math.max(0, ...entries.map(e => e.valid.length));
+    const maxV = Math.max(0, ...entries.filter(e => !e.ex).map(e => e.valid.length));
     const champs = [];
-    entries.forEach(e => { if(maxV > 0 && e.valid.length === maxV){ e.champ = true; champs.push(e.name); people.get(e.name).champ++; } });
+    entries.forEach(e => { if(!e.ex && maxV > 0 && e.valid.length === maxV){ e.champ = true; champs.push(e.name); people.get(e.name).champ++; } });
     const outRows = rows.filter(r => r.date === d && !roster.has(r.consultant));
     const storeRows = outRows.filter(r => isStoreAcct(r.consultant)), others = outRows.filter(r => !isStoreAcct(r.consultant));
     const sd = saDay[d] || {valid:0,arrived:0};
@@ -425,7 +427,7 @@ function compute(store, start, end){
     if(entries.length || outRows.length){
       days.push({ date:d, entries, offList, champs, others, storeRows,
         valid: dv, cancel: entries.reduce((a,e) => a + e.cx.length, 0),
-        target: entries.reduce((a,e) => a + (e.working ? e.thr : 0), 0),
+        target: entries.reduce((a,e) => a + (e.working && !e.ex ? e.thr : 0), 0),
         arrived: entries.reduce((a,e) => a + e.arrived, 0) + sd.arrived,
         countArr: !limit || d <= today });
     }
@@ -553,8 +555,8 @@ function peopleHtml(R){
   const list = [...R.people].sort((a,b) => (b.target>0 ? b.valid/b.target : -1) - (a.target>0 ? a.valid/a.target : -1));
   const t = R.tot;
   const body = list.map(p => `<tr>
-    <td class="bold" style="color:var(--dark)">👤 ${esc(p.name)}</td><td><span class="pill">${esc(p.title)}</span></td>
-    <td>${p.thr}</td><td>${p.workDays}</td><td>${p.target}</td><td class="bold" style="color:var(--blue)">${p.valid}</td>
+    <td class="bold" style="color:var(--dark)">👤 ${esc(p.name)}${p.exDays ? ' <small class="n">（新人，'+(p.exDays===p.workDays?'不計目標':'部分天數不計')+'）</small>' : ''}</td><td><span class="pill">${esc(p.title)}</span></td>
+    <td>${p.exDays && p.exDays === p.workDays ? '<span class="pill">不計目標</span>' : p.thr}</td><td>${p.workDays}</td><td>${p.target}</td><td class="bold" style="color:var(--blue)">${p.valid}</td>
     <td style="min-width:120px"><span class="bold ${rcls(p.valid,p.target)}">${pct(p.valid,p.target)}</span>
       <div class="bar"><i class="${rcls(p.valid,p.target)}" style="width:${p.target>0?Math.min(100,p.valid/p.target*100):0}%"></i></div></td>
     <td>${p.arrived}/${p.arrDen}</td><td class="bold" style="color:var(--green)">${pct(p.arrived,p.arrDen)}</td>
@@ -580,8 +582,8 @@ function dayHtml(d, today){
   const rows = [...d.entries].sort((a,b) => b.valid.length - a.valid.length || a.name.localeCompare(b.name)).map(e => `
     <div class="prow">
       <div class="nm">${e.champ?'<span class="champ">👑</span> ':''}${esc(e.name)}<small>${esc(e.title)}</small></div>
-      <div>${e.working ? BADGE[e.status] : '<span class="badge b-off">休</span>'}</div>
-      <div><b style="color:var(--blue)">預約 ${e.valid.length}</b>${e.working ? ` / 目標 ${e.thr}` : ' <span class="n">(休假日)</span>'}
+      <div>${e.working ? (e.ex ? '<span class="badge b-off">新人・不計目標</span>' : BADGE[e.status]) : '<span class="badge b-off">休</span>'}</div>
+      <div><b style="color:var(--blue)">預約 ${e.valid.length}</b>${e.working ? (e.ex ? '' : ` / 目標 ${e.thr}`) : ' <span class="n">(休假日)</span>'}
         ${e.countArr ? `<br><span style="color:var(--green)">到店 ${e.arrived}</span>` : '<br><span class="n">到店 —</span>'}</div>
       <div class="n">${e.cx.length ? `取消 ${e.cx.length}` : ''}</div>
       <div class="chips">${e.valid.map(chipHtml).join('')}${e.cx.map(chipHtml).join('')}</div>
@@ -1058,10 +1060,17 @@ function mergeRecognized(E, recs){
     r.rows && r.rows.forEach(row => { if(row.skip) return;
       const obj = { name: row.name, title: row.title, work: row.work, _fn: row.flagName, _ft: row.flagTitle };
       const ix = row.name ? E.staff.findIndex(x => x.name === row.name) : -1;
+      if(ix >= 0 && E.staff[ix].noTarget) obj.noTarget = true;
       if(ix >= 0){ E.staff[ix] = obj; upd++; } else { E.staff.push(obj); add++; } }); });
-  E.staff = sortStaff(E.staff);
+  inheritNT(E); E.staff = sortStaff(E.staff);
   const flagged = E.staff.filter(p => p._fn || p._ft).length;
   E.notes = { add, upd, skipped, skList, flagged, warns };
+}
+function inheritNT(E){      // 新人不計目標：沿用上個月的設定（只對還沒設定過的人）
+  const y = +E.ym.slice(0,4), m = +E.ym.slice(5,7), d = new Date(y, m-2, 1), pk = `${d.getFullYear()}-${pad(d.getMonth()+1)}`;
+  const prev = effSched(E.store, pk); if(!prev) return;
+  const nt = new Set(prev.staff.filter(p => p.noTarget).map(p => p.name));
+  E.staff.forEach(p => { if(p.noTarget === undefined && nt.has(p.name)) p.noTarget = true; });
 }
 async function openEditor(store, ym, recognized){
   const cur = effSched(store, ym), rec = await loadSched(store, ym);
@@ -1076,7 +1085,7 @@ function renderEditor(){
   const head = days.map(d => { const ok = d <= n, w = ok ? dow(`${E.ym}-${pad(d)}`) : -1;
     return `<th class="${w===0||w===6?'wk':''}">${ok ? d+'<br><span style="font-weight:400">'+WK[w]+'</span>' : ''}</th>`; }).join('');
   const body = E.staff.map((p,ri) => `<tr><td class="nmc"><input type="text" class="${p._fn?'flag':''}" list="nameList" value="${esc(p.name)}" data-f="name" data-r="${ri}" placeholder="姓名"> <input type="text" class="${p._ft?'flag':''}" list="titleList" value="${esc(p.title)}" data-f="title" data-r="${ri}" style="width:84px" placeholder="職稱">
-      <button class="btn ghost sm" data-def="${ri}" title="除週日外全部排上班">預設</button> <button class="btn danger sm" data-rm="${ri}">✕</button></td>
+      <label class="ntl" title="新人先不扛預約目標：預約仍計入整間店，但不算目標、不評等級、不爭冠軍"><input type="checkbox" data-nt="${ri}" ${p.noTarget?'checked':''}> 不計目標</label> <button class="btn ghost sm" data-def="${ri}" title="除週日外全部排上班">預設</button> <button class="btn danger sm" data-rm="${ri}">✕</button></td>
     ${days.map(d => { if(d > n) return '<td class="c void"></td>'; const w = dow(`${E.ym}-${pad(d)}`), on = p.work[d-1] === 1;
       return `<td class="c ${on?'':'off'} ${w===0?'sun':''}" data-r="${ri}" data-d="${d}">${on?'●':'休'}</td>`; }).join('')}</tr>`).join('');
   const canFill = S.rows.length && S.store === E.store;
@@ -1113,7 +1122,9 @@ function renderEditor(){
     const rm = e.target.closest('[data-rm]'); if(rm){ E2.staff.splice(+rm.dataset.rm,1); renderEditor(); return; }
     const z = e.target.closest('[data-zoom]'); if(z) viewImg(`${E2.store}　${E2.ym} 班表`, E2.images[+z.dataset.zoom].data);
   };
-  $('#edBody').onchange = e => { const t = e.target; if(t.dataset && t.dataset.f){ const p = E2.staff[+t.dataset.r]; p[t.dataset.f] = t.value.trim();
+  $('#edBody').onchange = e => { const t = e.target;
+    if(t.dataset && t.dataset.nt !== undefined){ const p = E2.staff[+t.dataset.nt]; p.noTarget = t.checked; return; }
+    if(t.dataset && t.dataset.f){ const p = E2.staff[+t.dataset.r]; p[t.dataset.f] = t.value.trim();
       p[t.dataset.f === 'name' ? '_fn' : '_ft'] = false; t.classList.remove('flag');
       if(t.dataset.f === 'title'){ E2.staff = sortStaff(E2.staff); renderEditor(); } } };
   if($('#reread')) $('#reread').onclick = async () => {
@@ -1122,7 +1133,7 @@ function renderEditor(){
       busy(''); mergeRecognized(E2, recs); renderEditor(); }
     catch(err){ busy(''); console.error(err); toast('重新辨識失敗：' + (err.message||err)); } };
   $('#addP').onclick = () => { const nm = $('#newName').value.trim(), ti = $('#newTitle').value.trim();
-    if(!nm){ toast('請輸入姓名'); return; } E2.staff.push({name:nm, title:ti||'諮詢師', work:Array(31).fill(0)}); E2.staff = sortStaff(E2.staff); renderEditor(); };
+    if(!nm){ toast('請輸入姓名'); return; } E2.staff.push({name:nm, title:ti||'諮詢師', work:Array(31).fill(0)}); inheritNT(E2); E2.staff = sortStaff(E2.staff); renderEditor(); };
   if($('#fillP')) $('#fillP').onclick = () => {
     const seen = new Set(E2.staff.map(p => p.name)); let added = 0;
     const tt = {}; S.rows.forEach(r => { if(r.consultant && r.title) tt[r.consultant] = r.title; });
@@ -1136,7 +1147,7 @@ function renderEditor(){
     try{ const j = JSON.parse(await f.text()); const arr = Array.isArray(j) ? j : j.staff;
       if(!Array.isArray(arr)) throw new Error('格式不符');
       let add = 0, upd = 0;
-      arr.forEach(p => { const row = { name:String(p.name).trim(), title:String(p.title||'').trim(), work:Array.from({length:31},(_,i)=>p.work&&p.work[i]===1?1:0) };
+      arr.forEach(p => { const row = { name:String(p.name).trim(), title:String(p.title||'').trim(), work:Array.from({length:31},(_,i)=>p.work&&p.work[i]===1?1:0) }; if(p.noTarget) row.noTarget = true;
         const ix = E2.staff.findIndex(x => x.name === row.name); if(ix >= 0){ E2.staff[ix] = row; upd++; } else { E2.staff.push(row); add++; } });
       E2.staff = sortStaff(E2.staff); renderEditor(); toast(`已匯入：新增 ${add} 位、更新 ${upd} 位，請確認後按儲存`);
     }catch(err){ toast('匯入失敗：'+err.message); } };

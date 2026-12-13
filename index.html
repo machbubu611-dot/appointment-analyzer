@@ -79,6 +79,7 @@ details.day[open]>summary::before{content:"▾"}
 .prow .nm small{display:block;font-weight:400;color:var(--muted);font-size:.78rem}
 .badge{display:inline-block;padding:2px 10px;border-radius:12px;font-size:.8rem;font-weight:600}
 .b-over{background:#FDE7E3;color:#B8321F}.b-met{background:#DDF3E7;color:#1B7A4B}.b-warn{background:#FFF0D6;color:#A8620B}.b-off{background:#ECE8E8;color:#8C7B7B}
+.tgt input[type=number]{width:80px}.tgt details{border:1px solid var(--line,#eadcdc);border-radius:10px;margin:6px 0;padding:6px 10px;background:#fffdfd}.tgt summary{cursor:pointer;font-weight:600}.tgt .prow2{display:flex;gap:14px;align-items:center;padding:6px 4px;border-top:1px dashed #eadcdc;flex-wrap:wrap}.tgt .prow2 .pn{min-width:110px;font-weight:600}.ovr{background:#FFF7E8}
 .ntl{font-size:.78rem;color:#7A5410;white-space:nowrap;cursor:pointer;margin-left:2px}.ntl input{width:auto;vertical-align:-2px}
 .chips{display:flex;flex-wrap:wrap;gap:6px}
 .chip{border:1px solid var(--line);background:#fff;border-radius:7px;padding:3px 10px;font-size:.84rem;color:var(--text)}
@@ -150,9 +151,21 @@ table.cfg input[type=number]{width:74px;text-align:center}
     <select id="storeSel" title="分店"></select>
     <span class="status" id="fileStatus">請先上傳預約明細表</span>
     <span class="mode-tag" id="storageTagMain"></span>
+    <button type="button" class="btn ghost" id="goTargets">🎯 目標設定</button>
     <button type="button" class="btn ghost" id="goAdmin">⚙ 管理</button>
   </div>
   <div id="mainBody"></div>
+</div>
+
+<!-- ============ 各店目標設定頁（店主管使用，免密碼） ============ -->
+<div id="viewTargets" hidden>
+  <div class="topbar">
+    <div class="brand">🎯 目標設定</div>
+    <select id="tStoreSel" title="分店"></select>
+    <span class="mode-tag" id="storageTagT"></span>
+    <button type="button" class="btn ghost" id="goMain2">← 回到分析頁</button>
+  </div>
+  <div id="targetsBody"></div>
 </div>
 
 <!-- ============ 管理頁 ============ -->
@@ -178,6 +191,11 @@ table.cfg input[type=number]{width:74px;text-align:center}
 <div class="overlay" id="imgModal"><div class="mbox wide">
   <div class="mhead"><span id="imTitle"></span><span class="x" data-close>×</span></div>
   <div class="mbody" style="text-align:center"><img id="imImg" style="max-width:100%"></div>
+</div></div>
+<!-- 記住的人員名單 -->
+<div class="overlay" id="rosterModal"><div class="mbox">
+  <div class="mhead"><span id="rsTitle"></span><span class="x" data-close>×</span></div>
+  <div class="mbody" id="rsBody"></div>
 </div></div>
 <!-- 班表編輯 -->
 <div class="overlay" id="edModal"><div class="mbox wide">
@@ -298,7 +316,7 @@ const S = {
   rows: [], fileName: '', store: STORES[0], settings: null, sched: {},
   mode: 'month', month: '', week: '', start: '', end: '', arrivedToToday: true,
   span: null, weeks: [], months: [], chips: [],
-  adminOK: false, adminTab: 'targets', adminMonth: '', ed: null, imgs: {}, loadErr: ''
+  storecfg: {}, tStore: '', adminOK: false, adminTab: 'targets', adminMonth: '', ed: null, imgs: {}, loadErr: ''
 };
 function defaultSettings(){
   const t = {}; STORES.forEach(s => { t[s] = {}; TITLES.forEach(x => t[s][x] = DEFAULT_TARGET); });
@@ -326,7 +344,16 @@ function effSched(store, ym){
   const seed = SEED_SCHEDULES[`${store}|${ym}`];
   return seed ? { staff: seed.staff, seed: true } : null;
 }
-const getThr = (store,title) => S.settings.targets?.[store]?.[title] ?? DEFAULT_TARGET;
+const hqThr = (store,title) => S.settings.targets?.[store]?.[title] ?? DEFAULT_TARGET;      // 總部預設
+const cfgKey = st => `storecfg|${st}`;
+const getCfg = st => S.storecfg[st] || { targets:{}, people:{} };                            // 各店主管自訂
+async function loadStoreCfg(st){
+  try{ const v = await Storage.get(cfgKey(st)); S.storecfg[st] = { targets: (v&&v.targets)||{}, people: (v&&v.people)||{}, updatedAt: v&&v.updatedAt }; }
+  catch(e){ console.error(e); S.storecfg[st] = S.storecfg[st] || { targets:{}, people:{} }; }
+}
+const getThr = (store,title) => { const x = getCfg(store).targets[title]; return typeof x === 'number' ? x : hqThr(store,title); };
+const personCfg = (store,name) => getCfg(store).people[name] || {};
+const personThr = (store,name,title) => { const x = personCfg(store,name).target; return typeof x === 'number' ? x : getThr(store,title); };
 const isStoreAcct = n => STORES.some(s => n.includes(s)) || /店$/.test(n);   // 例如「台北仁愛店」這種店帳號
 const inScope = (name,title) => TITLES.includes(title) && (title !== '店副理' || S.settings.deputyNames.includes(name));
 
@@ -380,7 +407,7 @@ function compute(store, start, end){
 
   const today = todayStr(), limit = S.arrivedToToday;
   const people = new Map();
-  roster.forEach(p => people.set(p.name, { name:p.name, title:p.title, thr:getThr(store,p.title),
+  roster.forEach(p => people.set(p.name, { name:p.name, title:p.title, thr:personThr(store,p.name,p.title),
     workDays:0, target:0, valid:0, cancel:0, arrived:0, arrDen:0, champ:0, over:0, met:0, warn:0, exDays:0 }));
 
   const sa = {valid:0,cancel:0,arrived:0,arrDen:0}, saDay = {};
@@ -399,8 +426,9 @@ function compute(store, start, end){
       const rec = sc && sc.staff.find(x => x.name === rp.name && inScope(x.name,x.title));
       if(!rec) return;                              // 該月不在班表 / 非計算職稱
       const P = people.get(rp.name);
-      const working = rec.work[di] === 1, ex = !!rec.noTarget;   // ex = 新人不計目標
-      const thr = ex ? 0 : getThr(store, rec.title);
+      const pc = personCfg(store, rp.name);
+      const working = rec.work[di] === 1, ex = !!pc.exempt || !!rec.noTarget;   // ex = 暫時不計目標（新人）
+      const thr = ex ? 0 : personThr(store, rp.name, rec.title);
       const list = byKey.get(rp.name + '|' + d) || [];
       const valid = list.filter(x => !x.canceled), cx = list.filter(x => x.canceled);
       const arr = valid.filter(x => x.arrived).length;
@@ -561,7 +589,7 @@ function peopleHtml(R){
       <div class="bar"><i class="${rcls(p.valid,p.target)}" style="width:${p.target>0?Math.min(100,p.valid/p.target*100):0}%"></i></div></td>
     <td>${p.arrived}/${p.arrDen}</td><td class="bold" style="color:var(--green)">${pct(p.arrived,p.arrDen)}</td>
     <td class="n">${p.cancel}</td><td>${p.champ||'·'}</td><td>${p.over||'·'}</td><td>${p.met||'·'}</td><td>${p.warn||'·'}</td></tr>`).join('');
-  return `<div class="card"><h2>👥 人員達成 <small>預約率 = 區間有效預約 ÷（職稱每日目標 × 上班日）；到店率 = 已完成 ÷ 有效預約</small></h2><div class="tw"><table class="t">
+  return `<div class="card" id="peopleCard"><h2>👥 人員達成 <small>預約率 = 區間有效預約 ÷（職稱每日目標 × 上班日）；到店率 = 已完成 ÷ 有效預約</small><button class="btn ghost sm" id="savePeoplePng" data-html2canvas-ignore="true" style="margin-left:auto">📷 存成圖片</button></h2><div class="tw"><table class="t">
     <thead><tr><th>人員</th><th>職稱</th><th>每日目標</th><th>上班日</th><th>目標數</th><th>有效預約</th><th>預約率</th><th>到店</th><th>到店率</th><th>取消(不計)</th><th>👑 冠軍</th><th>🔥 超標</th><th>🟢 達標</th><th>⚠️ 警示</th></tr></thead>
     <tbody>${body || '<tr><td colspan="14" class="n" style="padding:24px">此區間沒有可計算的人員</td></tr>'}</tbody>
     <tfoot><tr><td>整間店</td><td></td><td></td><td>${t.workDays}</td><td>${t.target}</td><td>${t.valid}</td><td class="${rcls(t.valid,t.target)}">${pct(t.valid,t.target)}</td>
@@ -688,7 +716,9 @@ function renderTargets(){
       <label>修改管理密碼<br><input type="text" id="newPw" placeholder="不改請留空" style="width:200px"></label>
     </div>
     <div style="margin-top:18px"><button class="btn" id="saveTargets">💾 儲存設定</button></div>
-    <p class="hint" style="margin-top:12px">尚未設定的格子預設為 ${DEFAULT_TARGET}（暫代值）。管理密碼只擋住一般操作，並非嚴格的資安防護。</p></div>`;
+    <p class="hint" style="margin-top:12px">尚未設定的格子預設為 ${DEFAULT_TARGET}（暫代值）。管理密碼只擋住一般操作，並非嚴格的資安防護。<br>這裡是「總部預設」。各店主管可到分析頁上方的「🎯 目標設定」自行調整，沒改過的職稱會自動跟著你的預設。</p></div>
+    <div class="card" id="ovrCard"></div>`;
+  renderOverrides();
   document.querySelectorAll('[data-fill]').forEach(b => b.onclick = () => {
     const i = b.dataset.fill, v = $('#all-'+i).value; if(v==='') return;
     document.querySelectorAll(`input[data-t="${TITLES[i]}"]`).forEach(x => x.value = v);
@@ -703,6 +733,60 @@ function renderTargets(){
     try{ await Storage.set('settings', next); S.settings = next; toast('已儲存'); renderTargets(); }catch(e){ console.error(e); toast('儲存失敗：'+e.message); }
   };
 }
+function renderOverrides(){
+  const rows = STORES.map((st,i) => { const c = getCfg(st), tk = Object.keys(c.targets), pk = Object.keys(c.people);
+    const tx = TITLE_ORDER.filter(t => t in c.targets).map(t => `${t} <b>${c.targets[t]}</b>（預設 ${hqThr(st,t)}）`).join('、') || '<span class="n">跟隨總部預設</span>';
+    const px = pk.map(n => { const p = c.people[n]; return esc(n) + '：' + [typeof p.target==='number' ? '個人目標 '+p.target : '', p.exempt ? '暫不計目標' : ''].filter(Boolean).join('、'); }).join('；') || '<span class="n">無</span>';
+    return `<tr><td class="bold">${st}</td><td style="text-align:left">${tx}</td><td style="text-align:left">${px}</td>
+      <td><button class="btn ghost sm" data-rst="t:${i}" ${tk.length?'':'disabled'}>還原職稱目標</button> <button class="btn ghost sm" data-rst="p:${i}" ${pk.length?'':'disabled'}>清除個人調整</button></td></tr>`; }).join('');
+  $('#ovrCard').innerHTML = `<h2>🏬 各店主管自訂狀況 <small>主管在「目標設定」頁改過的內容；按「還原」就回到你的預設</small></h2>
+    <div class="tw"><table class="t" style="min-width:760px"><thead><tr><th>分店</th><th>職稱目標（已自訂）</th><th>個人調整</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  $('#ovrCard').querySelectorAll('[data-rst]').forEach(b => b.onclick = async () => {
+    const [k,i] = b.dataset.rst.split(':'), st = STORES[+i];
+    if(!confirm(k==='t' ? `把「${st}」的職稱目標全部還原為總部預設？` : `清除「${st}」所有個人目標與暫不計目標的設定？`)) return;
+    const c = JSON.parse(JSON.stringify(getCfg(st))); if(k==='t') c.targets = {}; else c.people = {}; c.updatedAt = new Date().toISOString();
+    try{ await Storage.set(cfgKey(st), c); S.storecfg[st] = c; toast('已還原'); renderOverrides(); }catch(e){ console.error(e); toast('還原失敗：'+e.message); }
+  });
+}
+/* ---------- 各店目標設定頁 ---------- */
+async function storePeople(st){        // 該店有哪些人（依職稱）：近月班表＋記住的名單
+  const m = new Map(), t0 = new Date(), cur = `${t0.getFullYear()}-${pad(t0.getMonth()+1)}`;
+  const mk = d => { const x = new Date(t0.getFullYear(), t0.getMonth()+d, 1); return `${x.getFullYear()}-${pad(x.getMonth()+1)}`; };
+  try{ const ro = await Storage.get(`roster|${st}`); if(ro && ro.names) Object.keys(ro.names).forEach(n => { if(!isStoreAcct(n) && TITLES.includes(ro.names[n])) m.set(n, ro.names[n]); }); }catch(e){ console.warn(e); }
+  for(const ym of [mk(-1), mk(1), cur]){ await loadSched(st, ym); const ef = effSched(st, ym); (ef ? ef.staff : []).forEach(p => { if(inScope(p.name,p.title)) m.set(p.name, p.title); }); }
+  return m;
+}
+async function renderTargetsPage(){
+  if(!S.tStore) S.tStore = S.store || STORES[0];
+  const st = S.tStore; $('#tStoreSel').innerHTML = STORES.map(s => `<option ${s===st?'selected':''}>${s}</option>`).join('');
+  $('#storageTagT').textContent = Storage.mode === 'cloud' ? '☁ 雲端同步' : '💾 本機儲存'; $('#storageTagT').className = 'mode-tag ' + (Storage.mode === 'cloud' ? 'cloud' : '');
+  await loadStoreCfg(st);
+  const ppl = await storePeople(st), cfg = getCfg(st);
+  const body = TITLE_ORDER.map((t,ti) => {
+    const people = [...ppl.entries()].filter(([n,tt]) => tt === t).map(([n]) => n);
+    const hq = hqThr(st,t), has = typeof cfg.targets[t] === 'number';
+    return `<details ${people.some(n => personCfg(st,n).exempt || typeof personCfg(st,n).target==='number') ? 'open' : ''}>
+      <summary>${t}　<span class="n" style="font-weight:400">本店每日目標</span> <input type="number" min="0" step="0.5" data-tt="${t}" value="${has ? cfg.targets[t] : ''}" placeholder="${hq}" class="${has?'ovr':''}" onclick="event.stopPropagation()">
+        <span class="hint" style="font-weight:400">留空＝總部預設 ${hq}　・　${people.length} 人</span></summary>
+      ${people.length ? people.map(n => { const pc = personCfg(st,n); return `<div class="prow2"><span class="pn">👤 ${esc(n)}</span>
+        <label>個人每日目標 <input type="number" min="0" step="0.5" data-pn="${esc(n)}" value="${typeof pc.target==='number'?pc.target:''}" placeholder="${has?cfg.targets[t]:hq}"></label>
+        <label><input type="checkbox" data-px="${esc(n)}" ${pc.exempt?'checked':''}> 暫時不計目標（新人）</label></div>`; }).join('') : '<div class="hint" style="padding:8px 4px">這個職稱目前沒有人員（請先建立班表或更新人員名單）。</div>'}
+    </details>`; }).join('');
+  $('#targetsBody').innerHTML = `<div class="card tgt"><h2>🎯 ${st}　各職稱每日預約目標 <small>預約率 = 有效預約 ÷（每日目標 × 上班日）</small></h2>
+    <p class="hint" style="margin-bottom:10px">${st}的主管可在這裡自行調整。<b>職稱目標</b>留空就沿用總部預設；展開職稱可針對個人細調，或勾選「暫時不計目標」（新人預約仍算進整間店，但不算目標、不評等級、不爭冠軍；轉正後記得取消勾選）。</p>
+    ${body}
+    <div style="margin-top:16px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button class="btn" id="tSave">💾 儲存${st}的設定</button>
+      <span class="hint">${cfg.updatedAt ? '上次儲存：' + esc(localDate(cfg.updatedAt)) : '目前使用總部預設'}</span></div></div>`;
+  $('#tSave').onclick = async () => {
+    const next = { targets:{}, people:{}, updatedAt: new Date().toISOString() }; let bad = false;
+    document.querySelectorAll('#targetsBody input[data-tt]').forEach(x => { if(x.value === '') return; const v = parseFloat(x.value); if(!(v >= 0)){ bad = true; return; } if(v !== hqThr(st,x.dataset.tt)) next.targets[x.dataset.tt] = v; });
+    document.querySelectorAll('#targetsBody input[data-pn]').forEach(x => { if(x.value === '') return; const v = parseFloat(x.value); if(!(v >= 0)){ bad = true; return; } (next.people[x.dataset.pn] = next.people[x.dataset.pn] || {}).target = v; });
+    document.querySelectorAll('#targetsBody input[data-px]').forEach(x => { if(x.checked) (next.people[x.dataset.px] = next.people[x.dataset.px] || {}).exempt = true; });
+    if(bad){ toast('有格子不是有效數字（需 ≥ 0）'); return; }
+    try{ await Storage.set(cfgKey(st), next); S.storecfg[st] = next; toast(`${st}的設定已儲存`); renderTargetsPage(); }catch(e){ console.error(e); toast('儲存失敗：' + e.message); }
+  };
+}
+$('#tStoreSel').onchange = e => { S.tStore = e.target.value; renderTargetsPage(); };
 const imgKey = (s,ym,id) => `simg|${s}|${ym}|${id}`;
 /* 取得某店某月的所有截圖（支援一張或多張；相容舊版單張格式） */
 async function getImages(rec){
@@ -735,7 +819,7 @@ async function renderSchedTab(){
       <td>${ef ? `${ef.staff.length} 人${ef.seed?' <span class="pill">內建·待校對</span>':''}` : '<span class="n">尚未建立</span>'}</td>
       <td><label class="btn sm">${a.length?'追加／重傳':'上傳截圖'}<input type="file" accept="image/*" multiple hidden data-up="${i}"></label>
         <button class="btn ghost sm" data-edit="${i}">✏ ${ef?'校對班表':'建立班表'}</button>
-        <label class="btn ghost sm" title="先上傳該店的預約明細表，系統會記住有預約的人員，之後辨識班表姓名會更準">📋 記住人員名單<input type="file" accept=".xlsx,.xls,.csv" hidden data-roster="${i}"></label></td></tr>`; }).join('')}
+        <button class="btn ghost sm" data-rosterview="${i}" title="查看／更新該店目前記住的人員名單">📋 記住人員名單</button></td></tr>`; }).join('')}
     </tbody></table></div>
     <p class="hint" style="margin-top:12px"><b>提高姓名準確度：</b>第一次先按該店的「📋 記住人員名單」上傳預約明細表（或在分析頁上傳檔名含分店名的預約表，也會自動記住），再上傳班表截圖。<br>上傳截圖後，系統會自動辨識每個人的姓名、職稱與上班／休假（● 上班／休 休假；圓點下方帶三角形算休；圓點加公事包暫算上班），並開啟確認畫面，確認後按「確認，建立班表」即完成。<br>
     同一間店分成兩張圖時，一次選兩張一起上傳即可，人員會合併在同一份班表。</p></div>`;
@@ -762,14 +846,7 @@ async function renderSchedTab(){
     }catch(err){ busy(''); console.error(err); toast('上傳失敗：' + err.message); }
     e.target.value = '';
   });
-  document.querySelectorAll('[data-roster]').forEach(inp => inp.onchange = async e => {
-    const f = e.target.files[0]; if(!f) return; const s = STORES[+inp.dataset.roster];
-    try{ const { rows } = parseWorkbook(await f.arrayBuffer());
-      const names = new Set(rows.filter(r => r.consultant && !isStoreAcct(r.consultant) && TITLES.includes(r.title)).map(r => r.consultant));
-      await saveRoster(s, rows); toast(`${s}：已記住 ${names.size} 位人員，之後辨識班表姓名會更準`);
-    }catch(err){ console.error(err); toast('讀取預約表失敗：' + err.message); }
-    e.target.value = '';
-  });
+  document.querySelectorAll('[data-rosterview]').forEach(b => b.onclick = () => openRoster(STORES[+b.dataset.rosterview]));
   document.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => openEditor(STORES[+b.dataset.edit], ym));
   document.querySelectorAll('[data-delimg]').forEach(b => b.onclick = async () => {
     const [i,j] = b.dataset.delimg.split(':').map(Number), s = STORES[i], m = imgs[i][j];
@@ -781,6 +858,23 @@ async function renderSchedTab(){
       await Storage.set(schedKey(s,ym), rec); S.sched[schedKey(s,ym)] = rec; renderSchedTab();
     }catch(err){ toast('刪除失敗：' + err.message); }
   });
+}
+async function openRoster(st){
+  $('#rsTitle').textContent = `${st}　記住的人員名單`; $('#rosterModal').classList.add('show');
+  let ro = null; try{ ro = await Storage.get(`roster|${st}`); }catch(e){ console.warn(e); }
+  const names = (ro && ro.names) || {}, keys = TITLE_ORDER.flatMap(t => Object.keys(names).filter(n => names[n] === t)).concat(Object.keys(names).filter(n => !TITLE_ORDER.includes(names[n])));
+  $('#rsBody').innerHTML = `<p class="hint" style="margin-bottom:10px">${keys.length ? `目前記住 <b>${keys.length}</b> 位${ro.updatedAt ? '　・　更新：' + esc(localDate(ro.updatedAt)) : ''}。辨識班表截圖時，姓名會優先比對這份名單。` : '目前還沒有記住任何人。請上傳該店的預約明細表。'}</p>
+    <div class="tw" style="max-height:46vh;overflow:auto">${keys.length ? `<table class="t"><thead><tr><th>姓名</th><th>職稱</th><th></th></tr></thead><tbody>${keys.map(n => `<tr><td class="bold">${esc(n)}</td><td><span class="pill">${esc(names[n])}</span></td><td><button class="btn danger sm" data-rsdel="${esc(n)}">移除</button></td></tr>`).join('')}</tbody></table>` : ''}</div>
+    <div style="margin-top:14px"><label class="btn">📂 上傳預約明細表更新名單<input type="file" accept=".xlsx,.xls,.csv" hidden id="rsUp"></label>
+      <span class="hint">　只會新增有預約的人，不會刪掉現有名單</span></div>`;
+  document.querySelectorAll('[data-rsdel]').forEach(b => b.onclick = async () => {
+    const n = b.dataset.rsdel; if(!confirm(`從 ${st} 的名單移除「${n}」？`)) return;
+    try{ const nn = { ...names }; delete nn[n]; await Storage.set(`roster|${st}`, { names: nn, updatedAt: new Date().toISOString() }); openRoster(st); }catch(e){ toast('移除失敗：' + e.message); } });
+  $('#rsUp').onchange = async e => { const f = e.target.files[0]; if(!f) return;
+    try{ const { rows } = parseWorkbook(await f.arrayBuffer());
+      const nm = new Set(rows.filter(r => r.consultant && !isStoreAcct(r.consultant) && TITLES.includes(r.title)).map(r => r.consultant));
+      await saveRoster(st, rows); toast(`${st}：名單已更新（預約表內 ${nm.size} 位）`); openRoster(st);
+    }catch(err){ console.error(err); toast('讀取預約表失敗：' + err.message); } };
 }
 function viewImg(title, src){ $('#imTitle').textContent = title; $('#imImg').src = src; $('#imgModal').classList.add('show'); }
 function compressImage(file, maxW = 1800){
@@ -1053,6 +1147,23 @@ const Reader = (() => {
   return { read, buildCandidates };
 })();
 
+/* ---------- 區塊存成圖片 ---------- */
+function loadScript(src){ return new Promise((ok,ng) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => ng(new Error('載入失敗：' + src)); document.head.appendChild(s); }); }
+async function saveCardPng(el, label, fname){
+  if(!window.html2canvas) await loadScript('https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js');
+  const w = Math.max(el.scrollWidth, el.querySelector('.tw') ? el.querySelector('.tw').scrollWidth + 40 : 0);
+  const cv = await html2canvas(el, { scale: 2, backgroundColor: '#ffffff', useCORS: true, width: w, windowWidth: w + 40,
+    onclone: (doc, c) => { c.style.width = w + 'px'; c.style.boxShadow = 'none'; c.querySelectorAll('.tw').forEach(x => { x.style.overflow = 'visible'; x.style.maxHeight = 'none'; });
+      const cap = doc.createElement('div'); cap.style.cssText = 'font-size:14px;color:#7a6a6a;margin:0 0 10px;font-weight:600'; cap.textContent = label; c.insertBefore(cap, c.firstChild); } });
+  await new Promise(r => cv.toBlob(b => { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = fname; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); r(); }, 'image/png'));
+}
+document.addEventListener('click', async e => {
+  const b = e.target.closest('#savePeoplePng'); if(!b) return;
+  const [st,en] = getRange(), label = `${S.store}　人員達成　${st} ～ ${en}`;
+  try{ busy('產生圖片中…'); await saveCardPng($('#peopleCard'), label, `人員達成_${S.store}_${st}_${en}.png`); busy(''); toast('圖片已下載'); }
+  catch(err){ busy(''); console.error(err); toast('存圖失敗：' + (err.message||err)); }
+});
+
 /* ---------- 班表編輯器 ---------- */
 function mergeRecognized(E, recs){
   let add = 0, upd = 0, skipped = 0; const warns = [], skList = [];
@@ -1085,7 +1196,7 @@ function renderEditor(){
   const head = days.map(d => { const ok = d <= n, w = ok ? dow(`${E.ym}-${pad(d)}`) : -1;
     return `<th class="${w===0||w===6?'wk':''}">${ok ? d+'<br><span style="font-weight:400">'+WK[w]+'</span>' : ''}</th>`; }).join('');
   const body = E.staff.map((p,ri) => `<tr><td class="nmc"><input type="text" class="${p._fn?'flag':''}" list="nameList" value="${esc(p.name)}" data-f="name" data-r="${ri}" placeholder="姓名"> <input type="text" class="${p._ft?'flag':''}" list="titleList" value="${esc(p.title)}" data-f="title" data-r="${ri}" style="width:84px" placeholder="職稱">
-      <label class="ntl" title="新人先不扛預約目標：預約仍計入整間店，但不算目標、不評等級、不爭冠軍"><input type="checkbox" data-nt="${ri}" ${p.noTarget?'checked':''}> 不計目標</label> <button class="btn ghost sm" data-def="${ri}" title="除週日外全部排上班">預設</button> <button class="btn danger sm" data-rm="${ri}">✕</button></td>
+       <button class="btn ghost sm" data-def="${ri}" title="除週日外全部排上班">預設</button> <button class="btn danger sm" data-rm="${ri}">✕</button></td>
     ${days.map(d => { if(d > n) return '<td class="c void"></td>'; const w = dow(`${E.ym}-${pad(d)}`), on = p.work[d-1] === 1;
       return `<td class="c ${on?'':'off'} ${w===0?'sun':''}" data-r="${ri}" data-d="${d}">${on?'●':'休'}</td>`; }).join('')}</tr>`).join('');
   const canFill = S.rows.length && S.store === E.store;
@@ -1177,23 +1288,26 @@ function renderStorageTag(){
   if(S.loadErr) w.push(`<div class="alert err">✖ 讀取資料失敗：${esc(S.loadErr)}。若是 Firestore 權限問題，請檢查規則是否允許 <code>apptRateTool</code> 集合讀寫。</div>`);
   const sw = $('#storageWarn'); if(sw) sw.innerHTML = w.join('');
 }
-function nav(adm){ if((location.hash === '#admin') === adm) route(); else location.hash = adm ? '#admin' : ''; }
-$('#goAdmin').onclick = () => nav(true);
-$('#goMain').onclick = () => nav(false);
+function go(h){ if(location.hash === h || (!h && !location.hash)) route(); else location.hash = h; }
+$('#goAdmin').onclick = () => go('#admin');
+$('#goTargets').onclick = () => go('#targets');
+$('#goMain').onclick = () => go('');
+$('#goMain2').onclick = () => go('');
 $('#testConn').onclick = async () => {
   try{ const ok = await Storage.test(); toast(ok ? `${Storage.mode==='cloud'?'雲端':'本機'}儲存讀寫正常` : '讀寫測試失敗'); }
   catch(e){ console.error(e); toast('讀寫測試失敗：' + (e.message||e)); }
 };
 function route(){
   document.querySelectorAll('.overlay.show').forEach(o => o.classList.remove('show'));
-  const adm = location.hash === '#admin';
-  $('#viewMain').hidden = adm; $('#viewAdmin').hidden = !adm;
+  const adm = location.hash === '#admin', tg = location.hash === '#targets';
+  $('#viewMain').hidden = adm || tg; $('#viewAdmin').hidden = !adm; $('#viewTargets').hidden = !tg;
   renderStorageTag();
-  if(adm) renderAdmin(); else { S.adminOK = false; refresh(); }
+  if(adm) renderAdmin(); else if(tg) renderTargetsPage(); else { S.adminOK = false; refresh(); }
 }
 window.addEventListener('hashchange', route);
 (async function init(){
   try{ await Storage.init(); } catch(e){ console.error(e); }
+  try{ await Promise.all(STORES.map(loadStoreCfg)); }catch(e){ console.warn(e); }
   try{ await loadSettings(); }
   catch(e){ console.error(e); S.settings = defaultSettings(); S.loadErr = e.message || String(e); }
   route();

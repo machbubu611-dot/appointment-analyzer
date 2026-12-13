@@ -410,13 +410,13 @@ function compute(store, start, end){
   roster.forEach(p => people.set(p.name, { name:p.name, title:p.title, thr:personThr(store,p.name,p.title),
     workDays:0, target:0, valid:0, cancel:0, arrived:0, arrDen:0, champ:0, over:0, met:0, warn:0, exDays:0 }));
 
-  const sa = {valid:0,cancel:0,arrived:0,arrDen:0}, saDay = {};
-  rows.forEach(r => {                       // 店帳號（如「台北仁愛店」）：不列人員，但符合規則的預約仍計入整間店
-    if(roster.has(r.consultant) || !isStoreAcct(r.consultant)) return;
-    if(r.canceled){ sa.cancel++; return; }
-    const dd = saDay[r.date] || (saDay[r.date] = {valid:0,arrived:0});
-    dd.valid++; sa.valid++; if(r.arrived) dd.arrived++;
-    if(!limit || r.date <= today){ sa.arrDen++; if(r.arrived) sa.arrived++; }
+  const sa = {valid:0,cancel:0,arrived:0,arrDen:0}, saDay = {}, oo = {valid:0,cancel:0,arrived:0,arrDen:0}, ooDay = {};
+  rows.forEach(r => {                       // 不在人員表的預約（店帳號、不在班表／職稱不在名單者）：不列人員，但「所有預約（含取消）」都計入整間店
+    if(roster.has(r.consultant)) return;
+    const A = isStoreAcct(r.consultant) ? sa : oo, D = A === sa ? saDay : ooDay;
+    const dd = D[r.date] || (D[r.date] = {valid:0,arrived:0});
+    dd.valid++; A.valid++; if(r.canceled) A.cancel++; if(r.arrived) dd.arrived++;
+    if(!limit || r.date <= today){ A.arrDen++; if(r.arrived) A.arrived++; }
   });
   const days = [];
   dates.forEach(d => {
@@ -432,31 +432,33 @@ function compute(store, start, end){
       const list = byKey.get(rp.name + '|' + d) || [];
       const valid = list.filter(x => !x.canceled), cx = list.filter(x => x.canceled);
       const arr = valid.filter(x => x.arrived).length;
-      P.valid += valid.length; P.cancel += cx.length;
+      const nAll = list.length;               // 預約數 = 所有預約（含取消單）
+      P.valid += nAll; P.cancel += cx.length;
       const countArr = !limit || d <= today;
-      if(countArr){ P.arrDen += valid.length; P.arrived += arr; }
+      if(countArr){ P.arrDen += valid.length + cx.length; P.arrived += arr; }   // 到店率 = 實際到店 ÷ 總預約（含取消）
       let status = null;
       if(working){
         P.workDays++; if(ex) P.exDays++;
         if(!ex){ P.target += thr;
-          status = valid.length > thr ? 'over' : valid.length === thr ? 'met' : 'warn';
+          status = nAll > thr ? 'over' : nAll === thr ? 'met' : 'warn';
           P['over' === status ? 'over' : 'met' === status ? 'met' : 'warn']++; }
       }
-      if(working || list.length) entries.push({ name:rp.name, title:rec.title, working, ex, thr, valid, cx, arrived:arr, status, countArr });
+      if(working || list.length) entries.push({ name:rp.name, title:rec.title, working, ex, thr, valid, cx, n:nAll, arrived:arr, status, countArr });
       else offList.push(rp.name);
     });
-    const maxV = Math.max(0, ...entries.filter(e => !e.ex).map(e => e.valid.length));
+    const maxV = Math.max(0, ...entries.filter(e => !e.ex).map(e => e.n));
     const champs = [];
-    entries.forEach(e => { if(!e.ex && maxV > 0 && e.valid.length === maxV){ e.champ = true; champs.push(e.name); people.get(e.name).champ++; } });
+    entries.forEach(e => { if(!e.ex && maxV > 0 && e.n === maxV){ e.champ = true; champs.push(e.name); people.get(e.name).champ++; } });
     const outRows = rows.filter(r => r.date === d && !roster.has(r.consultant));
     const storeRows = outRows.filter(r => isStoreAcct(r.consultant)), others = outRows.filter(r => !isStoreAcct(r.consultant));
     const sd = saDay[d] || {valid:0,arrived:0};
-    const dv = entries.reduce((a,e) => a + e.valid.length, 0) + sd.valid;
+    const od = ooDay[d] || {valid:0,arrived:0};
+    const dv = entries.reduce((a,e) => a + e.n, 0) + sd.valid + od.valid;
     if(entries.length || outRows.length){
       days.push({ date:d, entries, offList, champs, others, storeRows,
         valid: dv, cancel: entries.reduce((a,e) => a + e.cx.length, 0),
         target: entries.reduce((a,e) => a + (e.working && !e.ex ? e.thr : 0), 0),
-        arrived: entries.reduce((a,e) => a + e.arrived, 0) + sd.arrived,
+        arrived: entries.reduce((a,e) => a + e.arrived, 0) + sd.arrived + od.arrived,
         countArr: !limit || d <= today });
     }
   });
@@ -464,10 +466,10 @@ function compute(store, start, end){
   const plist = [...people.values()];
   const tot = plist.reduce((a,p) => { a.valid+=p.valid; a.target+=p.target; a.workDays+=p.workDays; a.cancel+=p.cancel; a.arrived+=p.arrived; a.arrDen+=p.arrDen; return a; },
     {valid:0,target:0,workDays:0,cancel:0,arrived:0,arrDen:0});
-  tot.valid += sa.valid; tot.cancel += sa.cancel; tot.arrived += sa.arrived; tot.arrDen += sa.arrDen; tot.sa = sa;
+  tot.valid += sa.valid + oo.valid; tot.cancel += sa.cancel + oo.cancel; tot.arrived += sa.arrived + oo.arrived; tot.arrDen += sa.arrDen + oo.arrDen; tot.sa = sa; tot.oo = oo;
   const out = new Map();
   rows.forEach(r => { if(!roster.has(r.consultant) && !isStoreAcct(r.consultant)){
-    const o = out.get(r.consultant) || {name:r.consultant, title:r.title, valid:0, cancel:0}; r.canceled ? o.cancel++ : o.valid++; out.set(r.consultant,o); } });
+    const o = out.get(r.consultant) || {name:r.consultant, title:r.title, valid:0, cancel:0}; o.valid++; if(r.canceled) o.cancel++; out.set(r.consultant,o); } });
   return { start, end, people: plist, tot, days, missing, outOfScope: [...out.values()].sort((a,b)=>b.valid-a.valid), hasSeed: months.some(m => scheds[m]?.seed) };
 }
 
@@ -544,10 +546,10 @@ function warningsHtml(R){
   if(S.loadErr) w.push(`<b>讀取${Storage.mode==='cloud'?'雲端':'儲存'}資料失敗</b>（${esc(S.loadErr)}）：目前使用預設目標與內建班表，數字僅供參考。`);
   if(R.missing.length) w.push(`<b>${esc(S.store)} ${R.missing.join('、')} 尚無班表</b>：上班日無法計算，預約率顯示「—」。請到「管理 → 班表截圖」建立班表。`);
   if(R.hasSeed) w.push(`目前使用的是<b>內建班表</b>（由你提供的截圖辨識）。到管理頁校對並儲存後，就會改用儲存版本。`);
-  const oos = R.outOfScope.filter(o => o.valid > 0);
+  const oos = R.outOfScope.filter(o => o.valid > 0);   // 這些預約已計入整間店，但沒有個人目標
   if(oos.length){
     const n = oos.reduce((a,o)=>a+o.valid,0);
-    w.push(`有 <b>${n}</b> 筆有效預約的歸屬人員<b>未納入計算</b>（不在班表，或職稱不在計算名單）：` +
+    w.push(`有 <b>${n}</b> 筆預約的歸屬人員<b>不在人員表</b>（不在班表，或職稱不在計算名單）；這些預約<b>已計入整間店</b>，但沒有個人目標：` +
       oos.map(o => `${esc(o.name)}${o.title?'（'+esc(o.title)+'）':''} ${o.valid} 筆`).join('、'));
   }
   const noThr = R.people.filter(p => !(p.thr > 0));
@@ -559,22 +561,22 @@ function summaryHtml(R){
   const arrNote = S.arrivedToToday && R.end > today ? `（計至 ${mmdd(today)}）` : '';
   return `<div class="card"><h2>🏬 ${esc(S.store)} 整間店 <small>${R.start} ～ ${R.end}</small></h2>
   <div class="kpis">
-    <div class="kpi book"><div class="lb">預約率（有效預約 ÷ 目標）</div>
+    <div class="kpi book"><div class="lb">預約率（預約數 ÷ 目標）</div>
       <div class="big ${rcls(t.valid,t.target)}">${pct(t.valid,t.target)}</div>
-      <div class="sub">有效預約 <b>${t.valid}</b> ／ 目標 <b>${t.target}</b>${t.sa&&t.sa.valid?`（含店帳號預約 ${t.sa.valid} 筆）`:''}<br>目標 = 各人「職稱每日目標 × 上班日」加總</div></div>
-    <div class="kpi arr"><div class="lb">到店率（已完成 ÷ 有效預約）${arrNote}</div>
+      <div class="sub">預約數 <b>${t.valid}</b>（含取消單 ${t.cancel}）／ 目標 <b>${t.target}</b>${(t.sa&&t.sa.valid)||(t.oo&&t.oo.valid)?`<br>其中店帳號 ${t.sa.valid} 筆、不在人員表者 ${t.oo.valid} 筆，也計入整間店`:''}<br>目標 = 各人「職稱每日目標 × 上班日」加總</div></div>
+    <div class="kpi arr"><div class="lb">到店率（實際到店 ÷ 總預約，含取消）${arrNote}</div>
       <div class="big">${pct(t.arrived,t.arrDen)}</div>
-      <div class="sub">實際到店 <b>${t.arrived}</b> ／ 有效預約 <b>${t.arrDen}</b></div></div>
+      <div class="sub">實際到店 <b>${t.arrived}</b> ／ 總預約 <b>${t.arrDen}</b>（含取消單）</div></div>
     <div class="kpi meta"><div class="lb">人力與取消</div>
       <div class="big">${t.workDays} <span style="font-size:1rem;font-weight:500">人天</span></div>
-      <div class="sub">計算人員 ${R.people.length} 位　取消單 ${t.cancel} 筆（視同無預約，不計入）</div></div>
+      <div class="sub">計算人員 ${R.people.length} 位　取消單 ${t.cancel} 筆（預約數與到店率分母都計入）</div></div>
   </div></div>`;
 }
 function weeklyHtml(){
   if(S.weeks.length < 2) return '';
   const rows = S.weeks.map(w => { const r = compute(S.store, w.start, w.end).tot; return {w, r}; });
   return `<div class="card"><h2>📆 每週趨勢 <small>點一列可切換到該週</small></h2><div class="tw"><table class="t" style="min-width:640px">
-    <thead><tr><th>週別</th><th>有效預約</th><th>目標</th><th>預約率</th><th>實際到店</th><th>到店率</th></tr></thead><tbody>
+    <thead><tr><th>週別</th><th>預約數</th><th>目標</th><th>預約率</th><th>實際到店</th><th>到店率</th></tr></thead><tbody>
     ${rows.map(({w,r}) => `<tr data-week="${w.id}" style="cursor:pointer"><td>${w.label}</td><td>${r.valid}</td><td>${r.target}</td>
       <td class="bold ${rcls(r.valid,r.target)}">${pct(r.valid,r.target)}</td><td>${r.arrived}</td><td class="bold" style="color:var(--green)">${pct(r.arrived,r.arrDen)}</td></tr>`).join('')}
     </tbody></table></div></div>`;
@@ -589,14 +591,14 @@ function peopleHtml(R){
       <div class="bar"><i class="${rcls(p.valid,p.target)}" style="width:${p.target>0?Math.min(100,p.valid/p.target*100):0}%"></i></div></td>
     <td>${p.arrived}/${p.arrDen}</td><td class="bold" style="color:var(--green)">${pct(p.arrived,p.arrDen)}</td>
     <td class="n">${p.cancel}</td><td>${p.champ||'·'}</td><td>${p.over||'·'}</td><td>${p.met||'·'}</td><td>${p.warn||'·'}</td></tr>`).join('');
-  return `<div class="card" id="peopleCard"><h2>👥 人員達成 <small>預約率 = 區間有效預約 ÷（職稱每日目標 × 上班日）；到店率 = 已完成 ÷ 有效預約</small><button class="btn ghost sm" id="savePeoplePng" data-html2canvas-ignore="true" style="margin-left:auto">📷 存成圖片</button></h2><div class="tw"><table class="t">
-    <thead><tr><th>人員</th><th>職稱</th><th>每日目標</th><th>上班日</th><th>目標數</th><th>有效預約</th><th>預約率</th><th>到店</th><th>到店率</th><th>取消(不計)</th><th>👑 冠軍</th><th>🔥 超標</th><th>🟢 達標</th><th>⚠️ 警示</th></tr></thead>
+  return `<div class="card" id="peopleCard"><h2>👥 人員達成 <small>預約率 = 區間預約數（含取消）÷（職稱每日目標 × 上班日）；到店率 = 實際到店 ÷ 總預約（含取消）</small><button class="btn ghost sm" id="savePeoplePng" data-html2canvas-ignore="true" style="margin-left:auto">📷 存成圖片</button></h2><div class="tw"><table class="t">
+    <thead><tr><th>人員</th><th>職稱</th><th>每日目標</th><th>上班日</th><th>目標數</th><th>預約數</th><th>預約率</th><th>到店</th><th>到店率</th><th>其中取消</th><th>👑 冠軍</th><th>🔥 超標</th><th>🟢 達標</th><th>⚠️ 警示</th></tr></thead>
     <tbody>${body || '<tr><td colspan="14" class="n" style="padding:24px">此區間沒有可計算的人員</td></tr>'}</tbody>
     <tfoot><tr><td>整間店</td><td></td><td></td><td>${t.workDays}</td><td>${t.target}</td><td>${t.valid}</td><td class="${rcls(t.valid,t.target)}">${pct(t.valid,t.target)}</td>
       <td>${t.arrived}/${t.arrDen}</td><td>${pct(t.arrived,t.arrDen)}</td><td>${t.cancel}</td><td colspan="4"></td></tr></tfoot>
     </table></div>
-    ${t.sa && t.sa.valid ? `<p class="hint" style="margin-top:8px">整間店合計另含「店帳號」預約 ${t.sa.valid} 筆（不列入人員表，只計入整間店）。</p>` : ''}
-    <p class="hint" style="margin-top:10px">每日評定（只看當天有上班者）：🔥 超標 ＞ 目標　🟢 達標 ＝ 目標　⚠️ 警示 ＜ 目標；👑 冠軍 = 當日有效預約為全店最高（＞0，同分並列）。欄位數字為區間內累計「天數」。</p></div>`;
+    ${t.sa && (t.sa.valid || t.oo.valid) ? `<p class="hint" style="margin-top:8px">整間店合計另含「店帳號」預約 ${t.sa.valid} 筆、不在人員表者 ${t.oo.valid} 筆（不列入人員表，只計入整間店）。</p>` : ''}
+    <p class="hint" style="margin-top:10px">每日評定（只看當天有上班者）：🔥 超標 ＞ 目標　🟢 達標 ＝ 目標　⚠️ 警示 ＜ 目標；👑 冠軍 = 當日預約數（含取消）為全店最高（＞0，同分並列）。欄位數字為區間內累計「天數」。</p></div>`;
 }
 function chipHtml(r){
   S.chips.push(r);
@@ -607,17 +609,17 @@ const BADGE = { over:'<span class="badge b-over">🔥 超標</span>', met:'<span
 function dayHtml(d, today){
   const wk = WK[dow(d.date)];
   const over = d.entries.filter(e => e.status==='over').length, met = d.entries.filter(e => e.status==='met').length, warn = d.entries.filter(e => e.status==='warn').length;
-  const rows = [...d.entries].sort((a,b) => b.valid.length - a.valid.length || a.name.localeCompare(b.name)).map(e => `
+  const rows = [...d.entries].sort((a,b) => b.n - a.n || a.name.localeCompare(b.name)).map(e => `
     <div class="prow">
       <div class="nm">${e.champ?'<span class="champ">👑</span> ':''}${esc(e.name)}<small>${esc(e.title)}</small></div>
       <div>${e.working ? (e.ex ? '<span class="badge b-off">新人・不計目標</span>' : BADGE[e.status]) : '<span class="badge b-off">休</span>'}</div>
-      <div><b style="color:var(--blue)">預約 ${e.valid.length}</b>${e.working ? (e.ex ? '' : ` / 目標 ${e.thr}`) : ' <span class="n">(休假日)</span>'}
+      <div><b style="color:var(--blue)">預約 ${e.n}</b>${e.working ? (e.ex ? '' : ` / 目標 ${e.thr}`) : ' <span class="n">(休假日)</span>'}
         ${e.countArr ? `<br><span style="color:var(--green)">到店 ${e.arrived}</span>` : '<br><span class="n">到店 —</span>'}</div>
       <div class="n">${e.cx.length ? `取消 ${e.cx.length}` : ''}</div>
       <div class="chips">${e.valid.map(chipHtml).join('')}${e.cx.map(chipHtml).join('')}</div>
     </div>`).join('');
   const store = d.storeRows.length ? `<div class="offline">店帳號預約（計入整間店，不列人員）：${d.storeRows.map(chipHtml).join(' ')}</div>` : '';
-  const others = d.others.length ? `<div class="offline">未納入計算的預約（職稱不在名單／不在班表）：${d.others.map(chipHtml).join(' ')}（${[...new Set(d.others.map(o=>o.consultant))].map(esc).join('、')}）</div>` : '';
+  const others = d.others.length ? `<div class="offline">未歸入人員的預約（已計入整間店，無個人目標；職稱不在名單／不在班表）：${d.others.map(chipHtml).join(' ')}（${[...new Set(d.others.map(o=>o.consultant))].map(esc).join('、')}）</div>` : '';
   const off = d.offList.length ? `<div class="offline">休假／無預約：${d.offList.map(esc).join('、')}</div>` : '';
   return `<details class="day ${d.date===today?'today':''}" ${d.date===today?'open':''}>
     <summary><span class="dd">${d.date.slice(5)}（${wk}）${d.date===today?' <span class="pill">今日</span>':''}</span>
@@ -705,7 +707,7 @@ async function renderAdmin(){
 }
 function renderTargets(){
   const st = S.settings;
-  $('#adminPane').innerHTML = `<div class="card"><h2>🎯 各分店・各職稱「每日預約數目標」 <small>預約率 = 有效預約 ÷（目標 × 上班日）</small></h2>
+  $('#adminPane').innerHTML = `<div class="card"><h2>🎯 各分店・各職稱「每日預約數目標」 <small>預約率 = 預約數（含取消）÷（目標 × 上班日）</small></h2>
     <div class="tw"><table class="t cfg" style="min-width:760px"><thead><tr><th>職稱</th>${STORES.map(s=>`<th>${s}</th>`).join('')}<th>整列套用</th></tr></thead><tbody>
     ${TITLES.map(t => `<tr><td class="bold">${t}${t==='店副理'?'<br><span class="hint">僅計算名單內人員</span>':''}</td>
       ${STORES.map(s => `<td><input type="number" min="0" step="0.5" data-s="${s}" data-t="${t}" value="${st.targets[s][t]}"></td>`).join('')}
@@ -772,7 +774,7 @@ async function renderTargetsPage(){
         <label>個人每日目標 <input type="number" min="0" step="0.5" data-pn="${esc(n)}" value="${typeof pc.target==='number'?pc.target:''}" placeholder="${has?cfg.targets[t]:hq}"></label>
         <label><input type="checkbox" data-px="${esc(n)}" ${pc.exempt?'checked':''}> 暫時不計目標（新人）</label></div>`; }).join('') : '<div class="hint" style="padding:8px 4px">這個職稱目前沒有人員（請先建立班表或更新人員名單）。</div>'}
     </details>`; }).join('');
-  $('#targetsBody').innerHTML = `<div class="card tgt"><h2>🎯 ${st}　各職稱每日預約目標 <small>預約率 = 有效預約 ÷（每日目標 × 上班日）</small></h2>
+  $('#targetsBody').innerHTML = `<div class="card tgt"><h2>🎯 ${st}　各職稱每日預約目標 <small>預約率 = 預約數（含取消）÷（每日目標 × 上班日）</small></h2>
     <p class="hint" style="margin-bottom:10px">${st}的主管可在這裡自行調整。<b>職稱目標</b>留空就沿用總部預設；展開職稱可針對個人細調，或勾選「暫時不計目標」（新人預約仍算進整間店，但不算目標、不評等級、不爭冠軍；轉正後記得取消勾選）。</p>
     ${body}
     <div style="margin-top:16px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button class="btn" id="tSave">💾 儲存${st}的設定</button>

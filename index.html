@@ -592,7 +592,7 @@ function peopleHtml(R){
       <div class="bar"><i class="${rcls(p.valid,p.target)}" style="width:${p.target>0?Math.min(100,p.valid/p.target*100):0}%"></i></div></td>
     <td>${p.arrived}/${p.arrDen}</td><td class="bold" style="color:var(--green)">${pct(p.arrived,p.arrDen)}</td>
     <td class="n">${p.cancel}</td><td>${p.champ||'·'}</td><td>${p.over||'·'}</td><td>${p.met||'·'}</td><td>${p.warn||'·'}</td></tr>`).join('');
-  return `<div class="card" id="peopleCard"><h2>👥 人員達成 <small>預約率 = 區間預約數（含取消）÷（職稱每日目標 × 上班日）；到店率 = 實際到店 ÷ 總預約（含取消）</small><button class="btn ghost sm" id="savePeoplePng" data-html2canvas-ignore="true" style="margin-left:auto">📷 存成圖片</button></h2><div class="tw"><table class="t">
+  return `<div class="card" id="peopleCard"><h2>👥 人員達成 <small>預約率 = 區間預約數（含取消）÷（職稱每日目標 × 上班日）；到店率 = 實際到店 ÷ 總預約（含取消）</small><span style="margin-left:auto;display:flex;gap:8px" data-html2canvas-ignore="true"><button class="btn ghost sm" id="savePeopleXlsx">📊 匯出 Excel</button><button class="btn ghost sm" id="savePeoplePng">📷 存成圖片</button></span></h2><div class="tw"><table class="t">
     <thead><tr><th>人員</th><th>職稱</th><th>每日目標</th><th>上班日</th><th>目標數</th><th>預約數</th><th>預約率</th><th>到店</th><th>到店率</th><th>其中取消</th><th>👑 冠軍</th><th>🔥 超標</th><th>🟢 達標</th><th>⚠️ 警示</th></tr></thead>
     <tbody>${body || '<tr><td colspan="14" class="n" style="padding:24px">此區間沒有可計算的人員</td></tr>'}</tbody>
     <tfoot><tr><td>整間店</td><td></td><td></td><td>${t.workDays}</td><td>${t.target}</td><td>${t.valid}</td><td class="${rcls(t.valid,t.target)}">${pct(t.valid,t.target)}</td>
@@ -1160,7 +1160,24 @@ async function saveCardPng(el, label, fname){
       const cap = doc.createElement('div'); cap.style.cssText = 'font-size:14px;color:#7a6a6a;margin:0 0 10px;font-weight:600'; cap.textContent = label; c.insertBefore(cap, c.firstChild); } });
   await new Promise(r => cv.toBlob(b => { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = fname; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); r(); }, 'image/png'));
 }
+function exportPeopleXlsx(){
+  const [st,en] = getRange(), R = compute(S.store, st, en), t = R.tot;
+  const rate = (a,b) => b > 0 ? a/b : '';
+  const list = [...R.people].sort((a,b) => (b.target>0 ? b.valid/b.target : -1) - (a.target>0 ? a.valid/a.target : -1));
+  const head = ['人員','職稱','每日目標','上班日','目標數','預約數(含取消)','預約率','實際到店','總預約(含取消)','到店率','其中取消','冠軍(天)','超標(天)','達標(天)','警示(天)'];
+  const aoa = [[`${S.store}　人員達成`], [`區間：${st} ～ ${en}`, '', `到店率範圍：${S.arrivedToToday ? '只計至今天' : '整個區間'}`], [], head];
+  list.forEach(p => aoa.push([p.name, p.title, p.exDays && p.exDays === p.workDays ? '不計目標' : p.thr, p.workDays, p.target, p.valid, rate(p.valid,p.target), p.arrived, p.arrDen, rate(p.arrived,p.arrDen), p.cancel, p.champ, p.over, p.met, p.warn]));
+  aoa.push(['整間店','','',t.workDays,t.target,t.valid,rate(t.valid,t.target),t.arrived,t.arrDen,rate(t.arrived,t.arrDen),t.cancel,'','','','']);
+  aoa.push([]); aoa.push([`預約率 = 預約數（含取消）÷（每日目標 × 上班日）；到店率 = 實際到店 ÷ 總預約（含取消）。整間店合計含店帳號 ${t.sa.valid} 筆、不在人員表者 ${t.oo.valid} 筆。`]);
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  ws['!cols'] = [12,12,9,8,8,14,9,9,14,9,9,9,9,9,9].map(w => ({wch:w}));
+  const first = 4, last = 4 + list.length;           // 資料列（0 起算）含整間店合計
+  for(let r = first; r <= last; r++) [6,9].forEach(c => { const a = XLSX.utils.encode_cell({r,c}); if(ws[a] && typeof ws[a].v === 'number') ws[a].z = '0.0%'; });
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, '人員達成');
+  XLSX.writeFile(wb, `人員達成_${S.store}_${st}_${en}.xlsx`);
+}
 document.addEventListener('click', async e => {
+  if(e.target.closest('#savePeopleXlsx')){ try{ exportPeopleXlsx(); toast('Excel 已下載'); }catch(err){ console.error(err); toast('匯出失敗：' + (err.message||err)); } return; }
   const b = e.target.closest('#savePeoplePng'); if(!b) return;
   const [st,en] = getRange(), label = `${S.store}　人員達成　${st} ～ ${en}`;
   try{ busy('產生圖片中…'); await saveCardPng($('#peopleCard'), label, `人員達成_${S.store}_${st}_${en}.png`); busy(''); toast('圖片已下載'); }

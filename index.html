@@ -990,7 +990,7 @@ const Reader = (() => {
     for(let i=0;i<bounds.length-1;i++){
       const y0 = Math.round(bounds[i]) + Math.max(2, Math.round(3*k)), y1 = Math.round(bounds[i+1]) - Math.max(2, Math.round(3*k));
       if(y1 - y0 < 12) continue;
-      const work = [], marks = [], inkCells = [];
+      const cells = [], marks = [], inkCells = [];
       for(let d=0; d<N; d++){
         const x0 = Math.round(colX[d]) + Math.max(2, Math.round(3*k)), x1 = Math.round(colX[d+1]) - Math.max(2, Math.round(3*k));
         // 背景色 = 最常出現的顏色
@@ -1005,15 +1005,29 @@ const Reader = (() => {
           if(Math.abs(px[j]-br)+Math.abs(px[j+1]-bg)+Math.abs(px[j+2]-bb) > 30){ n++; if(x<mnx)mnx=x; if(x>mxx)mxx=x; if(y<mny)mny=y; if(y>mxy)mxy=y; }
         }
         const bw = mxx-mnx+1, bhh = mxy-mny+1, fill = n>0 ? n/(bw*bhh) : 0;
-        const isDot = n >= 45*k2 && fill >= .6 && bw >= 7*k && bhh >= 7*k && bw/bhh > .7 && bw/bhh < 1.4;
+        const cand = n >= 45*k2 && bw >= 7*k && bhh >= 7*k && bw/bhh > .7 && bw/bhh < 1.4;   // 外型像圓點／文字的候選（實心圓 vs「休」字改用填滿率分，見下方）
         let mark = '';
         if(dn >= 10*k2) mark = dn >= 52*k2 ? 'case' : 'tri';       // 三角形(休) / 公事包(上班)
-        work.push(mark === 'case' ? 2 : (isDot && mark !== 'tri') ? 1 : 0); marks.push(mark); inkCells.push(n > 12*k2 || dn >= 10*k2 ? 1 : 0);
+        cells.push({ cand, fill, mark }); marks.push(mark); inkCells.push(n > 12*k2 || dn >= 10*k2 ? 1 : 0);
       }
       if(inkCells.reduce((a,b)=>a+b,0) < Math.max(3, N*.3)) continue;    // 空白列／表尾
-      rows.push({ y0, y1, work, marks });
+      rows.push({ y0, y1, cells, marks });
     }
     if(!rows.length) throw new Error('沒有辨識到任何人員列');
+    // 實心圓點的填滿率高（約 .85–.9），「休」字低（約 .45–.72，隨截圖縮放而變）。
+    // 用整張圖所有候選格的填滿率找出兩群的分界；只有一群（例如全員上班）時用預設 .76。
+    const fills = []; rows.forEach(r => r.cells.forEach(c => { if(c.cand && !c.mark) fills.push(c.fill); }));
+    fills.sort((a,b) => a-b);
+    let thr = .76;
+    if(fills.length >= 8){
+      let best = -1, cut = -1;                                    // 一維 Otsu
+      for(let i = 3; i <= fills.length - 3; i++){
+        const lo = fills.slice(0,i), hi = fills.slice(i), m1 = lo.reduce((a,b)=>a+b,0)/lo.length, m2 = hi.reduce((a,b)=>a+b,0)/hi.length, v = lo.length*hi.length*(m2-m1)**2;
+        if(v > best){ best = v; cut = i; } }
+      if(cut > 0){ const lo = fills.slice(0,cut), hi = fills.slice(cut), m1 = lo.reduce((a,b)=>a+b,0)/lo.length, m2 = hi.reduce((a,b)=>a+b,0)/hi.length;
+        if(m2 - m1 > .12) thr = Math.min(.84, Math.max(.64, (fills[cut-1] + fills[cut]) / 2)); }
+    }
+    rows.forEach(r => { r.work = r.cells.map(c => c.mark === 'case' ? 2 : (c.cand && c.fill >= thr && c.mark !== 'tri') ? 1 : 0); });
     return { cv, rows, nameX0, nameX1: Math.round(left) - 3, N, s, warns };
   }
 
@@ -1153,7 +1167,8 @@ const Reader = (() => {
 })();
 
 /* ---------- 六店人員總表（一次丟入各店預約明細表） ---------- */
-S.bulk = { files: [], mode: 'month', month: '', start: '', end: '', res: null };
+S.bulk = { files: [], mode: 'month', month: '', start: '', end: '', res: null, year: '', off: new Set() };
+S.mstat = {};
 const detectStore = name => STORES.find(s => name.includes(s)) || STORES.find(s => name.includes(s.slice(2))) || '';
 async function renderBulkTab(){
   const B = S.bulk, pane = $('#adminPane');
@@ -1173,7 +1188,7 @@ async function renderBulkTab(){
       ${B.mode==='month' ? `<select id="bkMonth">${months.map(m => `<option value="${m}" ${m===B.month?'selected':''}>${m.replace('-','年')}月</option>`).join('')}</select>` : `<input type="date" id="bkStart" value="${B.start}"><span>至</span><input type="date" id="bkEnd" value="${B.end}">`}
       <span class="lbl">計算範圍（預約率＋到店率）：</span>
       <div class="seg" id="bkArr"><button data-a="1" class="${S.arrivedToToday?'on':''}">只計至今天</button><button data-a="0" class="${S.arrivedToToday?'':'on'}">整個區間</button></div>
-    </div></div><div id="bkResult"></div>`;
+    </div></div><div id="bkResult"></div><div id="bkArchive"></div>`;
   $('#bkFiles').onchange = async e => {
     for(const f of e.target.files){
       try{ const { rows } = parseWorkbook(await f.arrayBuffer());
@@ -1192,7 +1207,7 @@ async function renderBulkTab(){
   if($('#bkMonth')) $('#bkMonth').onchange = e => { B.month = e.target.value; bulkRun(); };
   if($('#bkStart')) $('#bkStart').onchange = e => { B.start = e.target.value; bulkRun(); };
   if($('#bkEnd')) $('#bkEnd').onchange = e => { B.end = e.target.value; bulkRun(); };
-  await bulkRun();
+  await bulkRun(); renderBulkArchive();
 }
 async function bulkRun(){
   const B = S.bulk, out = $('#bkResult'); if(!out) return;
@@ -1225,12 +1240,99 @@ async function bulkRun(){
     <td>${p.exDays && p.exDays === p.workDays ? '<span class="pill">不計目標</span>' : p.thr}</td><td>${p.workDays}</td><td>${p.target}</td><td class="bold" style="color:var(--blue)">${p.valid}</td>
     <td class="bold ${rcls(p.valid,p.target)}">${pct(p.valid,p.target)}</td><td>${p.arrived}</td><td>${p.arrDen}</td><td class="bold" style="color:var(--green)">${pct(p.arrived,p.arrDen)}</td><td>${p.cancel}</td><td>${p.champ||'·'}</td><td>${p.over||'·'}</td><td>${p.met||'·'}</td><td>${p.warn||'·'}</td></tr>`).join('');
   out.innerHTML = `${res.warn.length ? `<div class="warn">${res.warn.map(x => '• ' + esc(x)).join('<br>')}</div>` : ''}
-    <div class="card"><h2>🏬 各店彙總 <small>${start} ～ ${end}</small><button class="btn" id="bkXlsx" style="margin-left:auto">📊 匯出六店總表 Excel</button></h2>
+    <div class="card"><h2>🏬 各店彙總 <small>${start} ～ ${end}</small><span style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="bkSave" ${B.mode==='month'?'':'disabled'} title="${B.mode==='month'?'':'只有「整月」可以存檔'}">💾 儲存 ${B.mode==='month'?B.month.replace('-','年')+'月':''}各店資料</button><button class="btn ghost" id="bkXlsx">📊 匯出 Excel</button></span></h2>
       <div class="tw"><table class="t" style="min-width:820px"><thead><tr><th>分店</th><th>人數</th><th>預約數</th><th>目標</th><th>預約率</th><th>實際到店</th><th>總預約</th><th>到店率</th><th>取消</th><th></th></tr></thead><tbody>${sRows}</tbody>
       <tfoot><tr><td>六店合計</td><td>${sum.n}</td><td>${sum.valid}</td><td>${sum.target}</td><td>${pct(sum.valid,sum.target)}</td><td>${sum.arrived}</td><td>${sum.arrDen}</td><td>${pct(sum.arrived,sum.arrDen)}</td><td>${sum.cancel}</td><td></td></tr></tfoot></table></div></div>
     <div class="card"><h2>👥 所有人員總表 <small>共 ${res.people.length} 人（依分店、職稱排序）</small></h2>
       <div class="tw"><table class="t" style="min-width:1050px"><thead><tr><th>分店</th><th>人員</th><th>職稱</th><th>每日目標</th><th>上班日</th><th>目標數</th><th>預約數</th><th>預約率</th><th>實際到店</th><th>總預約</th><th>到店率</th><th>取消</th><th>👑</th><th>🔥</th><th>🟢</th><th>⚠️</th></tr></thead><tbody>${pRows}</tbody></table></div></div>`;
+  $('#bkSave').onclick = bulkSave;
   $('#bkXlsx').onclick = () => { try{ exportBulkXlsx(); toast('Excel 已下載'); }catch(e){ console.error(e); toast('匯出失敗：' + e.message); } };
+}
+/* ---------- 每月資料存檔 → 年度人員總表 ---------- */
+const mkey = (st,ym) => `mstat|${st}|${ym}`;
+async function bulkSave(){
+  const B = S.bulk, res = B.res; if(!res || B.mode !== 'month') return;
+  const ym = B.month, monthEnd = `${ym}-${pad(monthDays(ym))}`, saved = [], skipped = [];
+  for(const x of res.stores){ if(x.none) continue; const R = x.R;
+    if(!R.people.length || R.effEnd < ym + '-01'){ skipped.push(x.store); continue; }
+    const t = R.tot;
+    const rec = { store:x.store, ym, through:R.effEnd, complete: R.effEnd >= monthEnd, savedAt:new Date().toISOString(),
+      tot:{ valid:t.valid, target:t.target, arrived:t.arrived, arrDen:t.arrDen, cancel:t.cancel, workDays:t.workDays, sa:t.sa.valid, oo:t.oo.valid },
+      people:R.people.map(p => ({ name:p.name, title:p.title, thr:p.thr, wd:p.workDays, tg:p.target, v:p.valid, c:p.cancel, a:p.arrived, ad:p.arrDen, ch:p.champ, o:p.over, m:p.met, w:p.warn, ex:p.exDays })) };
+    try{ await Storage.set(mkey(x.store,ym), rec); S.mstat[x.store+'|'+ym] = rec; saved.push(x.store); }catch(e){ console.error(e); toast(`${x.store} 儲存失敗：${e.message}`); }
+  }
+  toast(saved.length ? `已儲存 ${ym.replace('-','年')}月：${saved.join('、')}${skipped.length ? '（略過沒有班表／人員的：' + skipped.join('、') + '）' : ''}` : '沒有可儲存的資料（請確認各店已建立該月班表）');
+  S.bulk.year = ym.slice(0,4); renderBulkArchive();
+}
+async function loadMstat(year){
+  const jobs = []; STORES.forEach(st => { for(let m = 1; m <= 12; m++){ const k = `${st}|${year}-${pad(m)}`;
+    jobs.push(Storage.get(mkey(st, `${year}-${pad(m)}`)).then(v => { S.mstat[k] = v || null; }).catch(e => { console.warn(e); })); } });
+  await Promise.all(jobs);
+}
+function annualAgg(year){
+  const B = S.bulk, ppl = new Map(), stores = new Map(), months = [];
+  for(let m = 1; m <= 12; m++){ const ms = pad(m); if(B.off.has(ms)) continue;
+    STORES.forEach(st => { const r = S.mstat[`${st}|${year}-${ms}`]; if(!r) return; if(!months.includes(ms)) months.push(ms);
+      const S0 = stores.get(st) || { store:st, valid:0, target:0, arrived:0, arrDen:0, cancel:0, workDays:0, n:0, months:0, partial:0 };
+      S0.valid += r.tot.valid; S0.target += r.tot.target; S0.arrived += r.tot.arrived; S0.arrDen += r.tot.arrDen; S0.cancel += r.tot.cancel; S0.workDays += r.tot.workDays; S0.months++; if(!r.complete) S0.partial++; stores.set(st, S0);
+      r.people.forEach(p => { const k = st + '|' + p.name, P = ppl.get(k) || { store:st, name:p.name, title:p.title, wd:0, tg:0, v:0, c:0, a:0, ad:0, ch:0, o:0, m:0, w:0, months:0, ex:0 };
+        P.title = p.title; P.wd += p.wd; P.tg += p.tg; P.v += p.v; P.c += p.c; P.a += p.a; P.ad += p.ad; P.ch += p.ch; P.o += p.o; P.m += p.m; P.w += p.w; P.ex += p.ex||0; P.months++; ppl.set(k, P); }); });
+  }
+  const list = [...ppl.values()].sort((a,b) => STORES.indexOf(a.store) - STORES.indexOf(b.store) || TITLE_ORDER.indexOf(a.title) - TITLE_ORDER.indexOf(b.title) || (b.tg>0 ? b.v/b.tg : -1) - (a.tg>0 ? a.v/a.tg : -1));
+  const sl = STORES.filter(st => stores.has(st)).map(st => { const x = stores.get(st); x.n = list.filter(p => p.store === st).length; return x; });
+  const sum = sl.reduce((a,x) => { ['valid','target','arrived','arrDen','cancel','workDays','n'].forEach(k => a[k] += x[k]); return a; }, { valid:0, target:0, arrived:0, arrDen:0, cancel:0, workDays:0, n:0 });
+  return { list, stores: sl, sum, months };
+}
+async function renderBulkArchive(){
+  const el = $('#bkArchive'); if(!el) return; const B = S.bulk, thisY = new Date().getFullYear();
+  if(!B.year) B.year = String((B.month || todayStr()).slice(0,4));
+  el.innerHTML = '<div class="card"><p class="hint">載入已儲存的每月資料…</p></div>';
+  await loadMstat(B.year); if(!$('#bkArchive')) return;
+  const years = []; for(let y = 2026; y <= Math.max(thisY, +B.year) + 1; y++) years.push(y);
+  const head = Array.from({length:12}, (_,i) => { const ms = pad(i+1); const any = STORES.some(st => S.mstat[`${st}|${B.year}-${ms}`]);
+    return `<th><label style="cursor:pointer"><input type="checkbox" data-bkm="${ms}" ${any && !B.off.has(ms) ? 'checked' : ''} ${any?'':'disabled'}> ${i+1}月</label></th>`; }).join('');
+  const grid = STORES.map(st => `<tr><td class="bold">${st}</td>${Array.from({length:12}, (_,i) => { const ms = pad(i+1), r = S.mstat[`${st}|${B.year}-${ms}`];
+    return r ? `<td title="儲存於 ${esc(localDate(r.savedAt))}　計至 ${r.through}${r.complete ? '' : '（未滿月）'}">${r.complete ? '✓' : '⚠'} <a href="#" data-bkdel="${st}|${B.year}-${ms}" style="color:#B83A2E;text-decoration:none" title="刪除這個月的存檔">✕</a></td>` : '<td class="n">·</td>'; }).join('')}</tr>`).join('');
+  const A = annualAgg(B.year), rate = (a,b) => b > 0;
+  const sRows = A.stores.map(x => `<tr><td class="bold">${x.store}</td><td>${x.months}${x.partial ? '（含未滿月 '+x.partial+'）' : ''}</td><td>${x.n}</td><td class="bold" style="color:var(--blue)">${x.valid}</td><td>${x.target}</td><td class="bold ${rcls(x.valid,x.target)}">${pct(x.valid,x.target)}</td><td>${x.arrived}</td><td>${x.arrDen}</td><td class="bold" style="color:var(--green)">${pct(x.arrived,x.arrDen)}</td><td>${x.cancel}</td></tr>`).join('');
+  const pRows = A.list.map(p => `<tr><td>${p.store}</td><td class="bold" style="color:var(--dark);text-align:left">👤 ${esc(p.name)}</td><td><span class="pill">${esc(p.title)}</span></td><td>${p.months}</td><td>${p.wd}</td><td>${p.tg}</td><td class="bold" style="color:var(--blue)">${p.v}</td><td class="bold ${rcls(p.v,p.tg)}">${pct(p.v,p.tg)}</td><td>${p.a}</td><td>${p.ad}</td><td class="bold" style="color:var(--green)">${pct(p.a,p.ad)}</td><td>${p.c}</td><td>${p.ch||'·'}</td><td>${p.o||'·'}</td><td>${p.m||'·'}</td><td>${p.w||'·'}</td></tr>`).join('');
+  el.innerHTML = `<div class="card"><h2>📚 已儲存的每月資料 <small>在上方算出整月結果後，按「💾 儲存」就會存進來；年度總表用這裡的資料匯總</small>
+      <select id="bkYear" style="margin-left:auto">${years.map(y => `<option ${String(y)===String(B.year)?'selected':''}>${y}</option>`).join('')}</select></h2>
+    <div class="tw"><table class="t" style="min-width:760px"><thead><tr><th>分店</th>${head}</tr></thead><tbody>${grid}</tbody></table></div>
+    <p class="hint" style="margin-top:8px">✓ 整月　⚠ 未滿月（存檔當時只算到某天，月底後請重新上傳該月預約表再存一次覆蓋）。勾選／取消月份可決定年度總表要包含哪幾個月。</p></div>
+    ${A.list.length ? `<div class="card"><h2>🏬 ${B.year} 年度各店彙總 <small>包含 ${A.months.length} 個月：${A.months.map(m => +m + '月').join('、')}</small><button class="btn" id="bkYXlsx" style="margin-left:auto">📊 匯出 ${B.year} 年度人員總表 Excel</button></h2>
+      <div class="tw"><table class="t" style="min-width:820px"><thead><tr><th>分店</th><th>月數</th><th>人數</th><th>預約數</th><th>目標</th><th>預約率</th><th>實際到店</th><th>總預約</th><th>到店率</th><th>取消</th></tr></thead><tbody>${sRows}</tbody>
+      <tfoot><tr><td>六店合計</td><td></td><td>${A.sum.n}</td><td>${A.sum.valid}</td><td>${A.sum.target}</td><td>${pct(A.sum.valid,A.sum.target)}</td><td>${A.sum.arrived}</td><td>${A.sum.arrDen}</td><td>${pct(A.sum.arrived,A.sum.arrDen)}</td><td>${A.sum.cancel}</td></tr></tfoot></table></div></div>
+    <div class="card"><h2>👥 ${B.year} 年度所有人員總表 <small>共 ${A.list.length} 人（同一人在不同分店分開列）</small></h2>
+      <div class="tw"><table class="t" style="min-width:1080px"><thead><tr><th>分店</th><th>人員</th><th>職稱</th><th>出現月數</th><th>上班日</th><th>目標數</th><th>預約數</th><th>預約率</th><th>實際到店</th><th>總預約</th><th>到店率</th><th>取消</th><th>👑</th><th>🔥</th><th>🟢</th><th>⚠️</th></tr></thead><tbody>${pRows}</tbody></table></div></div>`
+      : '<div class="card empty"><p class="hint">這一年還沒有儲存的每月資料。</p></div>'}`;
+  $('#bkYear').onchange = e => { B.year = e.target.value; B.off = new Set(); renderBulkArchive(); };
+  el.querySelectorAll('[data-bkm]').forEach(c => c.onchange = () => { if(c.checked) B.off.delete(c.dataset.bkm); else B.off.add(c.dataset.bkm); renderBulkArchive(); });
+  el.querySelectorAll('[data-bkdel]').forEach(a => a.onclick = async ev => { ev.preventDefault(); const [st,ym] = a.dataset.bkdel.split('|');
+    if(!confirm(`刪除「${st} ${ym}」的存檔？（之後可重新上傳預約表再存）`)) return;
+    try{ await Storage.del(mkey(st,ym)); S.mstat[a.dataset.bkdel] = null; renderBulkArchive(); }catch(e){ toast('刪除失敗：' + e.message); } });
+  if($('#bkYXlsx')) $('#bkYXlsx').onclick = () => { try{ exportAnnualXlsx(A); toast('Excel 已下載'); }catch(e){ console.error(e); toast('匯出失敗：' + e.message); } };
+}
+function exportAnnualXlsx(A){
+  const y = S.bulk.year, rate = (a,b) => b > 0 ? a/b : '';
+  const head = ['分店','人員','職稱','出現月數','上班日','目標數','預約數(含取消)','預約率','實際到店','總預約(含取消)','到店率','其中取消','冠軍(天)','超標(天)','達標(天)','警示(天)'];
+  const a1 = [[`${y} 年度人員總表（含 ${A.months.map(m => +m + '月').join('、')}）`], [], head];
+  A.list.forEach(p => a1.push([p.store, p.name, p.title, p.months, p.wd, p.tg, p.v, rate(p.v,p.tg), p.a, p.ad, rate(p.a,p.ad), p.c, p.ch, p.o, p.m, p.w]));
+  a1.push([], ['預約率 = 預約數（含取消）÷（每日目標 × 上班日）；到店率 = 實際到店 ÷ 總預約（含取消）。數字為各月存檔加總。']);
+  const ws1 = XLSX.utils.aoa_to_sheet(a1); ws1['!cols'] = [11,12,12,9,8,8,14,9,9,14,9,9,9,9,9,9].map(w => ({wch:w}));
+  const a2 = [[`${y} 年度各店彙總`], [], ['分店','月數','人數','預約數(含取消)','目標','預約率','實際到店','總預約(含取消)','到店率','其中取消','備註']];
+  A.stores.forEach(x => a2.push([x.store, x.months, x.n, x.valid, x.target, rate(x.valid,x.target), x.arrived, x.arrDen, rate(x.arrived,x.arrDen), x.cancel, x.partial ? `含未滿月 ${x.partial} 個月` : '']));
+  const m = A.sum; a2.push(['六店合計','',m.n,m.valid,m.target,rate(m.valid,m.target),m.arrived,m.arrDen,rate(m.arrived,m.arrDen),m.cancel,'']);
+  const ws2 = XLSX.utils.aoa_to_sheet(a2); ws2['!cols'] = [11,8,8,14,9,9,10,14,9,9,16].map(w => ({wch:w}));
+  const a3 = [[`${y} 每月明細`], [], ['月份','分店','人員','職稱','每日目標','上班日','目標數','預約數(含取消)','預約率','實際到店','總預約(含取消)','到店率','其中取消','冠軍(天)','超標(天)','達標(天)','警示(天)','存檔計至']];
+  for(let mo = 1; mo <= 12; mo++){ const ms = pad(mo); if(S.bulk.off.has(ms)) continue;
+    STORES.forEach(st => { const r = S.mstat[`${st}|${y}-${ms}`]; if(!r) return;
+      TITLE_ORDER.forEach(t => r.people.filter(p => p.title === t).forEach(p => a3.push([`${y}-${ms}`, st, p.name, p.title, p.ex && p.ex === p.wd ? '不計目標' : p.thr, p.wd, p.tg, p.v, rate(p.v,p.tg), p.a, p.ad, rate(p.a,p.ad), p.c, p.ch, p.o, p.m, p.w, r.through]))); }); }
+  const ws3 = XLSX.utils.aoa_to_sheet(a3); ws3['!cols'] = [9,11,12,12,9,8,8,14,9,9,14,9,9,9,9,9,9,12].map(w => ({wch:w}));
+  const pc = (ws, n, cols, first) => { for(let r = first; r < first + n; r++) cols.forEach(c => { const a = XLSX.utils.encode_cell({r,c}); if(ws[a] && typeof ws[a].v === 'number') ws[a].z = '0.0%'; }); };
+  pc(ws1, A.list.length, [7,10], 3); pc(ws2, A.stores.length + 1, [5,8], 3); pc(ws3, a3.length - 3, [8,11], 3);
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws1, '年度人員總表'); XLSX.utils.book_append_sheet(wb, ws2, '年度各店彙總'); XLSX.utils.book_append_sheet(wb, ws3, '每月明細');
+  XLSX.writeFile(wb, `${y}年度人員總表.xlsx`);
 }
 function exportBulkXlsx(){
   const res = S.bulk.res; if(!res) return;

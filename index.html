@@ -702,9 +702,10 @@ async function renderAdmin(){
     return;
   }
   el.innerHTML = `<div class="tabs"><button data-t="targets" class="${S.adminTab==='targets'?'on':''}">🎯 職稱預約目標</button>
-    <button data-t="sched" class="${S.adminTab==='sched'?'on':''}">🗓 班表截圖</button></div><div id="adminPane"></div>`;
+    <button data-t="sched" class="${S.adminTab==='sched'?'on':''}">🗓 班表截圖</button>
+    <button data-t="bulk" class="${S.adminTab==='bulk'?'on':''}">📦 六店人員總表</button></div><div id="adminPane"></div>`;
   el.querySelectorAll('.tabs button').forEach(b => b.onclick = () => { S.adminTab = b.dataset.t; renderAdmin(); });
-  if(S.adminTab === 'targets') renderTargets(); else await renderSchedTab();
+  if(S.adminTab === 'targets') renderTargets(); else if(S.adminTab === 'bulk') await renderBulkTab(); else await renderSchedTab();
 }
 function renderTargets(){
   const st = S.settings;
@@ -1150,6 +1151,105 @@ const Reader = (() => {
   return { read, buildCandidates };
 })();
 
+/* ---------- 六店人員總表（一次丟入各店預約明細表） ---------- */
+S.bulk = { files: [], mode: 'month', month: '', start: '', end: '', res: null };
+const detectStore = name => STORES.find(s => name.includes(s)) || STORES.find(s => name.includes(s.slice(2))) || '';
+async function renderBulkTab(){
+  const B = S.bulk, pane = $('#adminPane');
+  const months = [...new Set(B.files.filter(f => f.store).flatMap(f => f.months))].sort();
+  if(!months.includes(B.month)) B.month = months[months.length-1] || '';
+  const spans = B.files.map(f => f.min).concat(B.files.map(f => f.max)).sort();
+  if(!B.start && spans.length){ B.start = spans[0]; B.end = spans[spans.length-1]; }
+  const fl = B.files.map((f,i) => `<tr><td style="text-align:left">${esc(f.name)}</td>
+    <td><select data-bkst="${i}"><option value="">— 請選擇分店 —</option>${STORES.map(s => `<option ${s===f.store?'selected':''}>${s}</option>`).join('')}</select></td>
+    <td>${f.rows.length}</td><td>${f.min} ～ ${f.max}</td><td><button class="btn danger sm" data-bkrm="${i}">✕</button></td></tr>`).join('');
+  pane.innerHTML = `<div class="card"><h2>📦 六店人員總表 <small>一次丟入各店的預約明細表，直接算出所有人員總表，並匯出 Excel</small></h2>
+    <label class="btn">📂 選擇預約明細表（可一次選多個檔）<input type="file" id="bkFiles" multiple accept=".xlsx,.xls,.csv" hidden></label>
+    <span class="hint">　系統依檔名判斷分店（檔名需含店名，例如「…_台北仁愛.xlsx」），判斷不出來的請在下方手動選。</span>
+    ${B.files.length ? `<div class="tw" style="margin-top:12px"><table class="t" style="min-width:620px"><thead><tr><th>檔案</th><th>分店</th><th>筆數</th><th>日期範圍</th><th></th></tr></thead><tbody>${fl}</tbody></table></div>` : ''}
+    <div class="ctrl" style="margin-top:14px">
+      <div class="seg" id="bkMode"><button data-m="month" class="${B.mode==='month'?'on':''}">整月</button><button data-m="custom" class="${B.mode==='custom'?'on':''}">自訂區間</button></div>
+      ${B.mode==='month' ? `<select id="bkMonth">${months.map(m => `<option value="${m}" ${m===B.month?'selected':''}>${m.replace('-','年')}月</option>`).join('')}</select>` : `<input type="date" id="bkStart" value="${B.start}"><span>至</span><input type="date" id="bkEnd" value="${B.end}">`}
+      <span class="lbl">到店率計算範圍：</span>
+      <div class="seg" id="bkArr"><button data-a="1" class="${S.arrivedToToday?'on':''}">只計至今天</button><button data-a="0" class="${S.arrivedToToday?'':'on'}">整個區間</button></div>
+    </div></div><div id="bkResult"></div>`;
+  $('#bkFiles').onchange = async e => {
+    for(const f of e.target.files){
+      try{ const { rows } = parseWorkbook(await f.arrayBuffer());
+        if(!rows.length){ toast(`${f.name}：讀不到預約資料`); continue; }
+        const ds = rows.map(r => r.date).sort(), st = detectStore(f.name);
+        B.files = B.files.filter(x => x.name !== f.name).concat([{ name:f.name, store:st, rows, min:ds[0], max:ds[ds.length-1], months:[...new Set(ds.map(d => d.slice(0,7)))] }]);
+        if(st) saveRoster(st, rows);
+      }catch(err){ console.error(err); toast(`${f.name} 讀取失敗：${err.message}`); }
+    }
+    B.start = ''; renderBulkTab();
+  };
+  pane.querySelectorAll('[data-bkst]').forEach(x => x.onchange = () => { const f = B.files[+x.dataset.bkst]; f.store = x.value; if(x.value) saveRoster(x.value, f.rows); renderBulkTab(); });
+  pane.querySelectorAll('[data-bkrm]').forEach(x => x.onclick = () => { B.files.splice(+x.dataset.bkrm, 1); renderBulkTab(); });
+  $('#bkMode').querySelectorAll('button').forEach(b => b.onclick = () => { B.mode = b.dataset.m; renderBulkTab(); });
+  $('#bkArr').querySelectorAll('button').forEach(b => b.onclick = () => { S.arrivedToToday = b.dataset.a === '1'; renderBulkTab(); });
+  if($('#bkMonth')) $('#bkMonth').onchange = e => { B.month = e.target.value; bulkRun(); };
+  if($('#bkStart')) $('#bkStart').onchange = e => { B.start = e.target.value; bulkRun(); };
+  if($('#bkEnd')) $('#bkEnd').onchange = e => { B.end = e.target.value; bulkRun(); };
+  await bulkRun();
+}
+async function bulkRun(){
+  const B = S.bulk, out = $('#bkResult'); if(!out) return;
+  const files = B.files.filter(f => f.store);
+  if(!files.length){ B.res = null; out.innerHTML = '<div class="card empty"><p class="hint">選好預約明細表後，這裡會直接顯示六店人員總表。</p></div>'; return; }
+  let start, end;
+  if(B.mode === 'month'){ start = B.month + '-01'; end = `${B.month}-${pad(monthDays(B.month))}`; } else { start = B.start; end = B.end; }
+  if(!start || !end || start > end){ out.innerHTML = '<div class="card empty"><p class="hint">請選擇正確的日期區間。</p></div>'; return; }
+  const byStore = new Map(); files.forEach(f => byStore.set(f.store, (byStore.get(f.store) || []).concat(f.rows)));
+  const ms = [...new Set(listDates(start,end).map(d => d.slice(0,7)))], keep = S.rows, res = { start, end, stores: [], people: [], warn: [] };
+  for(const st of STORES){
+    if(!byStore.has(st)){ res.stores.push({ store:st, none:true }); continue; }
+    await Promise.all(ms.map(m => loadSched(st, m)));
+    S.rows = byStore.get(st); let R; try{ R = compute(st, start, end); } finally { S.rows = keep; }
+    const nf = files.filter(f => f.store === st).length;
+    if(nf > 1) res.warn.push(`${st} 有 ${nf} 個檔案，已合併計算，請確認沒有重複。`);
+    if(R.missing.length) res.warn.push(`${st} ${R.missing.join('、')} 尚無班表，上班日無法計算（請先到「班表截圖」建立）。`);
+    if(!R.tot.valid) res.warn.push(`${st} 在 ${start} ～ ${end} 內沒有預約資料。`);
+    res.stores.push({ store:st, R });
+    R.people.forEach(p => res.people.push({ store:st, ...p }));
+  }
+  const miss = res.stores.filter(x => x.none).map(x => x.store); if(miss.length) res.warn.unshift(`尚未提供預約明細表：${miss.join('、')}`);
+  res.people.sort((a,b) => STORES.indexOf(a.store) - STORES.indexOf(b.store) || TITLE_ORDER.indexOf(a.title) - TITLE_ORDER.indexOf(b.title) || (b.target>0 ? b.valid/b.target : -1) - (a.target>0 ? a.valid/a.target : -1));
+  const sum = { valid:0, target:0, arrived:0, arrDen:0, cancel:0, n:0 };
+  res.stores.forEach(x => { if(x.R){ const t = x.R.tot; sum.valid += t.valid; sum.target += t.target; sum.arrived += t.arrived; sum.arrDen += t.arrDen; sum.cancel += t.cancel; sum.n += x.R.people.length; } });
+  res.sum = sum; B.res = res;
+  const sRows = res.stores.map(x => { if(x.none) return `<tr><td class="bold">${x.store}</td><td colspan="9" class="n" style="text-align:left">（尚未提供預約明細表）</td></tr>`; const t = x.R.tot;
+    return `<tr><td class="bold">${x.store}</td><td>${x.R.people.length}</td><td class="bold" style="color:var(--blue)">${t.valid}</td><td>${t.target}</td><td class="bold ${rcls(t.valid,t.target)}">${pct(t.valid,t.target)}</td><td>${t.arrived}</td><td>${t.arrDen}</td><td class="bold" style="color:var(--green)">${pct(t.arrived,t.arrDen)}</td><td>${t.cancel}</td><td class="n" style="text-align:left">${t.sa.valid||t.oo.valid ? `含店帳號 ${t.sa.valid}、不在人員表 ${t.oo.valid}` : ''}</td></tr>`; }).join('');
+  const pRows = res.people.map(p => `<tr><td>${p.store}</td><td class="bold" style="color:var(--dark);text-align:left">👤 ${esc(p.name)}</td><td><span class="pill">${esc(p.title)}</span></td>
+    <td>${p.exDays && p.exDays === p.workDays ? '<span class="pill">不計目標</span>' : p.thr}</td><td>${p.workDays}</td><td>${p.target}</td><td class="bold" style="color:var(--blue)">${p.valid}</td>
+    <td class="bold ${rcls(p.valid,p.target)}">${pct(p.valid,p.target)}</td><td>${p.arrived}</td><td>${p.arrDen}</td><td class="bold" style="color:var(--green)">${pct(p.arrived,p.arrDen)}</td><td>${p.cancel}</td><td>${p.champ||'·'}</td><td>${p.over||'·'}</td><td>${p.met||'·'}</td><td>${p.warn||'·'}</td></tr>`).join('');
+  out.innerHTML = `${res.warn.length ? `<div class="warn">${res.warn.map(x => '• ' + esc(x)).join('<br>')}</div>` : ''}
+    <div class="card"><h2>🏬 各店彙總 <small>${start} ～ ${end}</small><button class="btn" id="bkXlsx" style="margin-left:auto">📊 匯出六店總表 Excel</button></h2>
+      <div class="tw"><table class="t" style="min-width:820px"><thead><tr><th>分店</th><th>人數</th><th>預約數</th><th>目標</th><th>預約率</th><th>實際到店</th><th>總預約</th><th>到店率</th><th>取消</th><th></th></tr></thead><tbody>${sRows}</tbody>
+      <tfoot><tr><td>六店合計</td><td>${sum.n}</td><td>${sum.valid}</td><td>${sum.target}</td><td>${pct(sum.valid,sum.target)}</td><td>${sum.arrived}</td><td>${sum.arrDen}</td><td>${pct(sum.arrived,sum.arrDen)}</td><td>${sum.cancel}</td><td></td></tr></tfoot></table></div></div>
+    <div class="card"><h2>👥 所有人員總表 <small>共 ${res.people.length} 人（依分店、職稱排序）</small></h2>
+      <div class="tw"><table class="t" style="min-width:1050px"><thead><tr><th>分店</th><th>人員</th><th>職稱</th><th>每日目標</th><th>上班日</th><th>目標數</th><th>預約數</th><th>預約率</th><th>實際到店</th><th>總預約</th><th>到店率</th><th>取消</th><th>👑</th><th>🔥</th><th>🟢</th><th>⚠️</th></tr></thead><tbody>${pRows}</tbody></table></div></div>`;
+  $('#bkXlsx').onclick = () => { try{ exportBulkXlsx(); toast('Excel 已下載'); }catch(e){ console.error(e); toast('匯出失敗：' + e.message); } };
+}
+function exportBulkXlsx(){
+  const res = S.bulk.res; if(!res) return;
+  const rate = (a,b) => b > 0 ? a/b : '';
+  const head = ['分店','人員','職稱','每日目標','上班日','目標數','預約數(含取消)','預約率','實際到店','總預約(含取消)','到店率','其中取消','冠軍(天)','超標(天)','達標(天)','警示(天)'];
+  const a1 = [[`六店人員總表　${res.start} ～ ${res.end}`, '', `到店率範圍：${S.arrivedToToday ? '只計至今天' : '整個區間'}`], [], head];
+  res.people.forEach(p => a1.push([p.store, p.name, p.title, p.exDays && p.exDays === p.workDays ? '不計目標' : p.thr, p.workDays, p.target, p.valid, rate(p.valid,p.target), p.arrived, p.arrDen, rate(p.arrived,p.arrDen), p.cancel, p.champ, p.over, p.met, p.warn]));
+  a1.push([], ['預約率 = 預約數（含取消）÷（每日目標 × 上班日）；到店率 = 實際到店 ÷ 總預約（含取消）。']);
+  const ws1 = XLSX.utils.aoa_to_sheet(a1); ws1['!cols'] = [11,12,12,9,8,8,14,9,9,14,9,9,9,9,9,9].map(w => ({wch:w}));
+  const h2 = ['分店','人數','預約數(含取消)','目標','預約率','實際到店','總預約(含取消)','到店率','其中取消','備註'];
+  const a2 = [[`各店彙總　${res.start} ～ ${res.end}`], [], h2];
+  res.stores.forEach(x => { if(x.none){ a2.push([x.store,'','','','','','','','','尚未提供預約明細表']); return; } const t = x.R.tot;
+    a2.push([x.store, x.R.people.length, t.valid, t.target, rate(t.valid,t.target), t.arrived, t.arrDen, rate(t.arrived,t.arrDen), t.cancel, t.sa.valid||t.oo.valid ? `含店帳號 ${t.sa.valid} 筆、不在人員表 ${t.oo.valid} 筆` : '']); });
+  const m = res.sum; a2.push(['六店合計', m.n, m.valid, m.target, rate(m.valid,m.target), m.arrived, m.arrDen, rate(m.arrived,m.arrDen), m.cancel, '']);
+  const ws2 = XLSX.utils.aoa_to_sheet(a2); ws2['!cols'] = [11,8,14,9,9,10,14,9,9,30].map(w => ({wch:w}));
+  const pc = (ws, rows, cols, first) => { for(let r = first; r < first + rows; r++) cols.forEach(c => { const a = XLSX.utils.encode_cell({r,c}); if(ws[a] && typeof ws[a].v === 'number') ws[a].z = '0.0%'; }); };
+  pc(ws1, res.people.length, [7,10], 3); pc(ws2, res.stores.length + 1, [4,7], 3);
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws1, '人員總表'); XLSX.utils.book_append_sheet(wb, ws2, '各店彙總');
+  XLSX.writeFile(wb, `六店人員總表_${res.start}_${res.end}.xlsx`);
+}
 /* ---------- 區塊存成圖片 ---------- */
 function loadScript(src){ return new Promise((ok,ng) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => ng(new Error('載入失敗：' + src)); document.head.appendChild(s); }); }
 async function saveCardPng(el, label, fname){

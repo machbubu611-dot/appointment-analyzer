@@ -972,7 +972,7 @@ const Reader = (() => {
     const left = right - N*s;
     const prevLine = V.filter(x => x < left - 20).pop();
     const nameX0 = prevLine !== undefined ? Math.round(prevLine) + 3 : 2;      // 跳過「序」號欄
-    const hasLeft = chain.some(x => Math.abs(x-left) < s*.2);
+    const hasLeft = [0,1,2].some(j => chain.some(x => Math.abs(x-(left+j*s)) < s*.2));      // 第一欄若是週日（粉紅底），左邊幾條線會被蓋掉
     if(!hasLeft) warns.push(`偵測到的欄位數可能與 ${ym} 的 ${N} 天不符，請確認截圖是整個月份且左右沒被裁切`);
     const colX = Array.from({length:N+1}, (_,i) => left + i*s);
 
@@ -981,7 +981,8 @@ const Reader = (() => {
     for(let y=top+3;y<H-1;y++){ let c=0, n=0; for(let x=Math.round(left)+2;x<Math.round(right)-2;x+=2){ n++; if(line((y*W+x)*4)) c++; } if(c/n > .45) hx.push(y); }
     const Hs = cluster(hx);
     const r = modeDiff([top].concat(Hs), 20, 200) || modeDiff(Hs, 20, 200) || 47;
-    const bounds = [top].concat(Hs.filter(y => y - top > r*.4));
+    const nearTop = Hs.filter(y => y - top <= r*.4);            // 截圖從某列中間開始時，黑線下方會有第一列的上框線
+    const bounds = [nearTop.length ? nearTop[nearTop.length-1] : top].concat(Hs.filter(y => y - top > r*.4));
     if(H - bounds[bounds.length-1] > r*.6) bounds.push(H);
     const k = s / 33.2, k2 = k*k;
 
@@ -999,15 +1000,24 @@ const Reader = (() => {
         let bk = 0, bn = -1; hist.forEach((n,key) => { if(n > bn){ bn = n; bk = key; } });
         const br = ((bk>>10)&31)*8+4, bg = ((bk>>5)&31)*8+4, bb = (bk&31)*8+4;
         let n=0, mnx=1e9, mxx=-1, mny=1e9, mxy=-1, dn=0, dmnx=1e9, dmxx=-1, dmny=1e9, dmxy=-1;
+        const rc = new Int16Array(y1 - y0 + 1);          // 每一橫列的有色像素數（用來辨識圓點下方的底線）
         for(let y=y0;y<y1;y++) for(let x=x0;x<x1;x++){
           const j=(y*W+x)*4;
           if(dark(j)){ dn++; if(x<dmnx)dmnx=x; if(x>dmxx)dmxx=x; if(y<dmny)dmny=y; if(y>dmxy)dmxy=y; continue; }
-          if(Math.abs(px[j]-br)+Math.abs(px[j+1]-bg)+Math.abs(px[j+2]-bb) > 30){ n++; if(x<mnx)mnx=x; if(x>mxx)mxx=x; if(y<mny)mny=y; if(y>mxy)mxy=y; }
+          if(Math.abs(px[j]-br)+Math.abs(px[j+1]-bg)+Math.abs(px[j+2]-bb) > 30){ n++; rc[y-y0]++; if(x<mnx)mnx=x; if(x>mxx)mxx=x; if(y<mny)mny=y; if(y>mxy)mxy=y; }
         }
-        const bw = mxx-mnx+1, bhh = mxy-mny+1, fill = n>0 ? n/(bw*bhh) : 0;
+        let bw = mxx-mnx+1, bhh = mxy-mny+1, fill = n>0 ? n/(bw*bhh) : 0, ulMark = false;
+        if(n >= 45*k2 && bhh > bw*1.12){                 // 圓點下方有一條細底線：把底線切掉，只量圓點本體
+          let t = 0, yy = mxy; while(yy >= mny && rc[yy-y0] >= .6*bw){ t++; yy--; }
+          if(t >= 1 && t <= Math.ceil(3.5*k)){
+            let g = 0; while(yy >= mny && rc[yy-y0] < .25*bw){ g++; yy--; }
+            if(g >= 1 && g <= Math.ceil(5*k) && yy > mny + 4*k){
+              let ulN = 0; for(let q = mxy-t+1; q <= mxy; q++) ulN += rc[q-y0];
+              n -= ulN; bhh = yy - mny + 1; fill = n/(bw*bhh); ulMark = true; } } }
         const cand = n >= 45*k2 && bw >= 7*k && bhh >= 7*k && bw/bhh > .7 && bw/bhh < 1.4;   // 外型像圓點／文字的候選（實心圓 vs「休」字改用填滿率分，見下方）
         let mark = '';
-        if(dn >= 10*k2) mark = dn >= 52*k2 ? 'case' : 'tri';       // 三角形(休) / 公事包(上班)
+        if(dn >= 10*k2) mark = dn >= 52*k2 ? 'case' : ((dmxy - dmny + 1) <= 3.6*k && (dmxx - dmnx + 1) >= 6*k) ? 'ul' : 'tri';   // 公事包(上班，不計目標) / 底線(上班，只是時間調整) / 三角形(休)       // 三角形(休) / 公事包(上班)
+        if(!mark && ulMark) mark = 'ul';
         cells.push({ cand, fill, mark }); marks.push(mark); inkCells.push(n > 12*k2 || dn >= 10*k2 ? 1 : 0);
       }
       if(inkCells.reduce((a,b)=>a+b,0) < Math.max(3, N*.3)) continue;    // 空白列／表尾
@@ -1016,7 +1026,7 @@ const Reader = (() => {
     if(!rows.length) throw new Error('沒有辨識到任何人員列');
     // 實心圓點的填滿率高（約 .85–.9），「休」字低（約 .45–.72，隨截圖縮放而變）。
     // 用整張圖所有候選格的填滿率找出兩群的分界；只有一群（例如全員上班）時用預設 .76。
-    const fills = []; rows.forEach(r => r.cells.forEach(c => { if(c.cand && !c.mark) fills.push(c.fill); }));
+    const fills = []; rows.forEach(r => r.cells.forEach(c => { if(c.cand && !c.mark) if(c.fill >= .5) fills.push(c.fill); }));
     fills.sort((a,b) => a-b);
     let thr = .76;
     if(fills.length >= 8){
@@ -1025,7 +1035,7 @@ const Reader = (() => {
         const lo = fills.slice(0,i), hi = fills.slice(i), m1 = lo.reduce((a,b)=>a+b,0)/lo.length, m2 = hi.reduce((a,b)=>a+b,0)/hi.length, v = lo.length*hi.length*(m2-m1)**2;
         if(v > best){ best = v; cut = i; } }
       if(cut > 0){ const lo = fills.slice(0,cut), hi = fills.slice(cut), m1 = lo.reduce((a,b)=>a+b,0)/lo.length, m2 = hi.reduce((a,b)=>a+b,0)/hi.length;
-        if(m2 - m1 > .12) thr = Math.min(.84, Math.max(.64, (fills[cut-1] + fills[cut]) / 2)); }
+        if(m2 - m1 > .12) thr = Math.min(.84, Math.max(.74, (fills[cut-1] + fills[cut]) / 2)); }
     }
     rows.forEach(r => { r.work = r.cells.map(c => c.mark === 'case' ? 2 : (c.cand && c.fill >= thr && c.mark !== 'tri') ? 1 : 0); });
     return { cv, rows, nameX0, nameX1: Math.round(left) - 3, N, s, warns };
@@ -1154,7 +1164,7 @@ const Reader = (() => {
         if(!ct && it.tt.d > 0) flagTitle = true;
       } else { name = it.fallback; flagName = true; if(it.tt.d > 0) flagTitle = true; }
       // 職稱不在計算範圍（含無法辨識）就不抓
-      const outOfScope = !title || !TITLES.includes(title) || (title === '店副理' && name && !flagName && !dep.includes(name));
+      const outOfScope = !title || !TITLES.includes(title) || (title === '店副理' && !dep.includes(name || '') && (it.tt.d > 0 || (name && !flagName)));
       if(outOfScope){ skippedList.push((name || it.raw || '（無法辨識）') + (title ? '-' + title : '')); return; }
       rows.push({ name, title, work: it.r.work.concat(Array(31 - it.r.work.length).fill(0)), flagName, flagTitle, marks: it.r.marks });
     });

@@ -250,6 +250,34 @@ const minStr = (a,b) => a < b ? a : b;
 const monthDays = ym => new Date(+ym.slice(0,4), +ym.slice(5,7), 0).getDate();
 function todayStr(){ const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`; }
 function listDates(a,b){ const out=[]; for(let d=a; d<=b; d=addDays(d,1)) out.push(d); return out; }
+/* ---------- 營業日（週一～週六；每年除夕～初四全店公休） ---------- */
+const CNY_DAY1 = { 2024:'2024-02-10', 2025:'2025-01-29', 2026:'2026-02-17', 2027:'2027-02-06', 2028:'2028-01-26', 2029:'2029-02-13', 2030:'2030-02-03', 2031:'2031-01-23', 2032:'2032-02-11' };
+function isClosedDay(d){
+  if(dow(d) === 0) return true;
+  const c = CNY_DAY1[+d.slice(0,4)]; return !!c && d >= addDays(c,-1) && d <= addDays(c,3);
+}
+function bizDays(a,b){ return a > b ? 0 : listDates(a,b).filter(d => !isClosedDay(d)).length; }
+const weekTarget = st => { const x = S.settings && S.settings.weekTargets && S.settings.weekTargets[st]; return typeof x === 'number' && x > 0 ? x : 0; };
+/* 整間店四張指標卡：目標預約達成率／基本預約達成率／到店率／平均每日服務客數 */
+function storeKpisHtml(st, t, start, end, arrNote){
+  const bd = bizDays(start, end), wk = weekTarget(st), mt = wk ? wk / 6 * bd : 0;
+  const extra = (t.sa && t.sa.valid) || (t.oo && t.oo.valid) ? `<br>其中店帳號 ${t.sa.valid} 筆、不在人員表者 ${t.oo.valid} 筆，也計入整間店` : '';
+  return `<div class="kpis">
+    <div class="kpi book"><div class="lb">目標預約達成率（預約數 ÷ 月預約目標）${arrNote}</div>
+      <div class="big ${rcls(t.valid,mt)}">${pct(t.valid,mt)}</div>
+      <div class="sub">${wk ? `預約數 <b>${t.valid}</b>（含取消單 ${t.cancel}）／ 月預約目標 <b>${Math.round(mt)}</b>${extra}<br>月預約目標 = 週預約指標 ${wk} ÷ 6 × 營業日 ${bd} 天` : '尚未設定本店「週預約指標」，請到管理頁設定'}</div></div>
+    <div class="kpi book"><div class="lb">基本預約達成率（預約數 ÷ 基本目標）${arrNote}</div>
+      <div class="big ${rcls(t.valid,t.target)}">${pct(t.valid,t.target)}</div>
+      <div class="sub">預約數 <b>${t.valid}</b>（含取消單 ${t.cancel}）／ 基本目標數 <b>${t.target}</b><br>基本目標 = 各人「職稱每日基本目標 × 上班日」加總</div></div>
+    <div class="kpi arr"><div class="lb">到店率（實際到店 ÷ 總預約，含取消）${arrNote}</div>
+      <div class="big">${pct(t.arrived,t.arrDen)}</div>
+      <div class="sub">實際到店 <b>${t.arrived}</b> ／ 總預約 <b>${t.arrDen}</b>（含取消單）</div></div>
+    <div class="kpi meta"><div class="lb">平均每日服務客數${arrNote}</div>
+      <div class="big">${bd > 0 ? (Math.round(t.arrived / bd * 10) / 10) : '—'} <span style="font-size:1rem;font-weight:500">位／天</span></div>
+      <div class="sub">實際到店 <b>${t.arrived}</b> ÷ 營業日 <b>${bd}</b> 天<br>營業日 = 週一至週六，扣除除夕～初四</div></div>
+  </div>`;
+}
+
 function pct(a,b){ return b > 0 ? (Math.round(a/b*1000)/10) + '%' : '—'; }
 function rcls(a,b){ if(!(b>0)) return 'n'; const r=a/b; return r>=1 ? 'g' : r>=.8 ? 'a' : 'r'; }
 function localDate(iso){ const d = new Date(iso); return isNaN(d) ? '' : `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`; }
@@ -324,7 +352,7 @@ const S = {
 };
 function defaultSettings(){
   const t = {}; STORES.forEach(s => { t[s] = {}; TITLES.forEach(x => t[s][x] = DEFAULT_TARGET); });
-  return { targets: t, deputyNames: ['蔡忻宸'], password: '8888' };
+  return { targets: t, deputyNames: ['蔡忻宸'], password: '8888', weekTargets: {} };
 }
 async function loadSettings(){
   const d = defaultSettings(), v = await Storage.get('settings');
@@ -332,6 +360,7 @@ async function loadSettings(){
     if(v.targets) STORES.forEach(s => TITLES.forEach(t => { const x = v.targets?.[s]?.[t]; if(typeof x === 'number') d.targets[s][t] = x; }));
     if(Array.isArray(v.deputyNames)) d.deputyNames = v.deputyNames;
     if(v.password) d.password = v.password;
+    if(v.weekTargets && typeof v.weekTargets === 'object') STORES.forEach(s => { const x = v.weekTargets[s]; if(typeof x === 'number' && x > 0) d.weekTargets[s] = x; });
   }
   S.settings = d;
 }
@@ -567,17 +596,7 @@ function summaryHtml(R){
   const t = R.tot, today = todayStr();
   const arrNote = S.arrivedToToday && R.end > today ? `（計至 ${mmdd(today)}）` : '';
   return `<div class="card"><h2>🏬 ${esc(S.store)} 整間店 <small>${R.start} ～ ${R.end}</small></h2>
-  <div class="kpis">
-    <div class="kpi book"><div class="lb">預約率（預約數 ÷ 目標）${arrNote}</div>
-      <div class="big ${rcls(t.valid,t.target)}">${pct(t.valid,t.target)}</div>
-      <div class="sub">預約數 <b>${t.valid}</b>（含取消單 ${t.cancel}）／ 目標 <b>${t.target}</b>${(t.sa&&t.sa.valid)||(t.oo&&t.oo.valid)?`<br>其中店帳號 ${t.sa.valid} 筆、不在人員表者 ${t.oo.valid} 筆，也計入整間店`:''}<br>目標 = 各人「職稱每日目標 × 上班日」加總</div></div>
-    <div class="kpi arr"><div class="lb">到店率（實際到店 ÷ 總預約，含取消）${arrNote}</div>
-      <div class="big">${pct(t.arrived,t.arrDen)}</div>
-      <div class="sub">實際到店 <b>${t.arrived}</b> ／ 總預約 <b>${t.arrDen}</b>（含取消單）</div></div>
-    <div class="kpi meta"><div class="lb">人力與取消</div>
-      <div class="big">${t.workDays} <span style="font-size:1rem;font-weight:500">人天</span></div>
-      <div class="sub">計算人員 ${R.people.length} 位　取消單 ${t.cancel} 筆（預約數與到店率分母都計入）</div></div>
-  </div></div>`;
+  ${storeKpisHtml(S.store, t, R.start, R.effEnd || R.end, arrNote)}</div>`;
 }
 function weeklyHtml(){
   if(S.weeks.length < 2) return '';
@@ -598,8 +617,8 @@ function peopleHtml(R){
       <div class="bar"><i class="${rcls(p.valid,p.target)}" style="width:${p.target>0?Math.min(100,p.valid/p.target*100):0}%"></i></div></td>
     <td>${p.arrived}/${p.arrDen}</td><td class="bold" style="color:var(--green)">${pct(p.arrived,p.arrDen)}</td>
     <td class="n">${p.cancel}</td><td>${p.champ||'·'}</td><td>${p.over||'·'}</td><td>${p.met||'·'}</td><td>${p.warn||'·'}</td></tr>`).join('');
-  return `<div class="card" id="peopleCard"><h2>👥 人員達成 <small>預約率 = 區間預約數（含取消）÷（職稱每日目標 × 上班日）；到店率 = 實際到店 ÷ 總預約（含取消）</small><span style="margin-left:auto;display:flex;gap:8px" data-html2canvas-ignore="true"><button class="btn ghost sm" id="savePeopleXlsx">📊 匯出 Excel</button><button class="btn ghost sm" id="savePeoplePng">📷 存成圖片</button></span></h2><div class="tw"><table class="t">
-    <thead><tr><th>人員</th><th>職稱</th><th>每日目標</th><th>上班日</th><th>目標數</th><th>預約數</th><th>預約率</th><th>到店</th><th>到店率</th><th>其中取消</th><th>👑 冠軍</th><th>🔥 超標</th><th>🟢 達標</th><th>⚠️ 警示</th></tr></thead>
+  return `<div class="card" id="peopleCard"><h2>👥 人員達成 <small>預約率 = 區間預約數（含取消）÷（職稱每日基本目標 × 上班日）；到店率 = 實際到店 ÷ 總預約（含取消）</small><span style="margin-left:auto;display:flex;gap:8px" data-html2canvas-ignore="true"><button class="btn ghost sm" id="savePeopleXlsx">📊 匯出 Excel</button><button class="btn ghost sm" id="savePeoplePng">📷 存成圖片</button></span></h2><div class="tw"><table class="t">
+    <thead><tr><th>人員</th><th>職稱</th><th>每日基本目標</th><th>上班日</th><th>基本目標數</th><th>預約數</th><th>預約率</th><th>到店</th><th>到店率</th><th>其中取消</th><th>👑 冠軍</th><th>🔥 超標</th><th>🟢 達標</th><th>⚠️ 警示</th></tr></thead>
     <tbody>${body || '<tr><td colspan="14" class="n" style="padding:24px">此區間沒有可計算的人員</td></tr>'}</tbody>
     <tfoot><tr><td>整間店</td><td></td><td></td><td>${t.workDays}</td><td>${t.target}</td><td>${t.valid}</td><td class="${rcls(t.valid,t.target)}">${pct(t.valid,t.target)}</td>
       <td>${t.arrived}/${t.arrDen}</td><td>${pct(t.arrived,t.arrDen)}</td><td>${t.cancel}</td><td colspan="4"></td></tr></tfoot>
@@ -715,7 +734,12 @@ async function renderAdmin(){
 }
 function renderTargets(){
   const st = S.settings;
-  $('#adminPane').innerHTML = `<div class="card"><h2>🎯 各分店・各職稱「每日預約數目標」 <small>預約率 = 預約數（含取消）÷（目標 × 上班日）</small></h2>
+  $('#adminPane').innerHTML = `<div class="card"><h2>🎯 各分店・各職稱「每日基本預約目標」 <small>預約率 = 預約數（含取消）÷（目標 × 上班日）</small></h2>
+    <div class="card" style="background:#faf5f5;margin-bottom:16px"><h2 style="font-size:1.05rem">📈 週預約指標 <small>各店「做到業績目標」每週應有的預約數；單日 = 週指標 ÷ 6（週一至週六），未滿一週用單日回推</small></h2>
+      <div class="tw"><table class="t cfg" style="min-width:760px"><thead><tr><th></th>${STORES.map(s=>`<th>${s}</th>`).join('')}</tr></thead><tbody>
+        <tr><td class="bold">週預約指標</td>${STORES.map(s => `<td><input type="number" min="0" step="1" data-w="${s}" value="${weekTarget(s) || ''}" placeholder="未設定"></td>`).join('')}</tr>
+        <tr><td class="n">換算單日</td>${STORES.map(s => `<td class="n">${weekTarget(s) ? (Math.round(weekTarget(s)/6*10)/10) : '—'}</td>`).join('')}</tr></tbody></table></div>
+      <p class="hint" style="margin-top:8px">分析頁的「目標預約達成率」＝ 區間預約數 ÷（週預約指標 ÷ 6 × 營業日）。營業日 = 週一至週六，每年除夕～初四全店公休不計。留空表示尚未設定。</p></div>
     <div class="tw"><table class="t cfg" style="min-width:760px"><thead><tr><th>職稱</th>${STORES.map(s=>`<th>${s}</th>`).join('')}<th>整列套用</th></tr></thead><tbody>
     ${TITLES.map(t => `<tr><td class="bold">${t}${t==='店副理'?'<br><span class="hint">僅計算名單內人員</span>':''}</td>
       ${STORES.map(s => `<td><input type="number" min="0" step="0.5" data-s="${s}" data-t="${t}" value="${st.targets[s][t]}"></td>`).join('')}
@@ -738,6 +762,8 @@ function renderTargets(){
     let bad = false;
     document.querySelectorAll('input[data-s]').forEach(x => { const v = parseFloat(x.value); if(!(v >= 0)) bad = true; else next.targets[x.dataset.s][x.dataset.t] = v; });
     if(bad){ toast('有格子不是有效數字（需 ≥ 0）'); return; }
+    next.weekTargets = {};
+    document.querySelectorAll('input[data-w]').forEach(x => { const v = parseFloat(x.value); if(v > 0) next.weekTargets[x.dataset.w] = v; });
     next.deputyNames = $('#depNames').value.split(/[,，、\s]+/).map(x=>x.trim()).filter(Boolean);
     const np = $('#newPw').value.trim(); if(np){ if(np.length < 4){ toast('新密碼至少 4 碼'); return; } next.password = np; }
     try{ await Storage.set('settings', next); S.settings = next; toast('已儲存'); renderTargets(); }catch(e){ console.error(e); toast('儲存失敗：'+e.message); }
@@ -776,13 +802,13 @@ async function renderTargetsPage(){
     const people = [...ppl.entries()].filter(([n,tt]) => tt === t).map(([n]) => n);
     const hq = hqThr(st,t), has = typeof cfg.targets[t] === 'number';
     return `<details ${people.some(n => personCfg(st,n).exempt || typeof personCfg(st,n).target==='number') ? 'open' : ''}>
-      <summary>${t}　<span class="n" style="font-weight:400">本店每日目標</span> <input type="number" min="0" step="0.5" data-tt="${t}" value="${has ? cfg.targets[t] : ''}" placeholder="${hq}" class="${has?'ovr':''}" onclick="event.stopPropagation()">
+      <summary>${t}　<span class="n" style="font-weight:400">本店每日基本目標</span> <input type="number" min="0" step="0.5" data-tt="${t}" value="${has ? cfg.targets[t] : ''}" placeholder="${hq}" class="${has?'ovr':''}" onclick="event.stopPropagation()">
         <span class="hint" style="font-weight:400">留空＝總部預設 ${hq}　・　${people.length} 人</span></summary>
       ${people.length ? people.map(n => { const pc = personCfg(st,n); return `<div class="prow2"><span class="pn">👤 ${esc(n)}</span>
-        <label>個人每日目標 <input type="number" min="0" step="0.5" data-pn="${esc(n)}" value="${typeof pc.target==='number'?pc.target:''}" placeholder="${has?cfg.targets[t]:hq}"></label>
+        <label>個人每日基本目標 <input type="number" min="0" step="0.5" data-pn="${esc(n)}" value="${typeof pc.target==='number'?pc.target:''}" placeholder="${has?cfg.targets[t]:hq}"></label>
         <label><input type="checkbox" data-px="${esc(n)}" ${pc.exempt?'checked':''}> 暫時不計目標（新人）</label></div>`; }).join('') : '<div class="hint" style="padding:8px 4px">這個職稱目前沒有人員（請先建立班表或更新人員名單）。</div>'}
     </details>`; }).join('');
-  $('#targetsBody').innerHTML = `<div class="card tgt"><h2>🎯 ${st}　各職稱每日預約目標 <small>預約率 = 預約數（含取消）÷（每日目標 × 上班日）</small></h2>
+  $('#targetsBody').innerHTML = `<div class="card tgt"><h2>🎯 ${st}　各職稱每日基本預約目標 <small>預約率 = 預約數（含取消）÷（每日基本目標 × 上班日）</small></h2>
     <p class="hint" style="margin-bottom:10px">${st}的主管可在這裡自行調整。<b>職稱目標</b>留空就沿用總部預設；展開職稱可針對個人細調，或勾選「暫時不計目標」（新人預約仍算進整間店，但不算目標、不評等級、不爭冠軍；轉正後記得取消勾選）。</p>
     ${body}
     <div style="margin-top:16px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button class="btn" id="tSave">💾 儲存${st}的設定</button>
@@ -1259,7 +1285,7 @@ async function bulkRun(){
       <div class="tw"><table class="t" style="min-width:820px"><thead><tr><th>分店</th><th>人數</th><th>預約數</th><th>目標</th><th>預約率</th><th>實際到店</th><th>總預約</th><th>到店率</th><th>取消</th><th></th></tr></thead><tbody>${sRows}</tbody>
       <tfoot><tr><td>六店合計</td><td>${sum.n}</td><td>${sum.valid}</td><td>${sum.target}</td><td>${pct(sum.valid,sum.target)}</td><td>${sum.arrived}</td><td>${sum.arrDen}</td><td>${pct(sum.arrived,sum.arrDen)}</td><td>${sum.cancel}</td><td></td></tr></tfoot></table></div></div>
     <div class="card"><h2>👥 所有人員總表 <small>共 ${res.people.length} 人（依分店、職稱排序）</small></h2>
-      <div class="tw"><table class="t" style="min-width:1050px"><thead><tr><th>分店</th><th>人員</th><th>職稱</th><th>每日目標</th><th>上班日</th><th>目標數</th><th>預約數</th><th>預約率</th><th>實際到店</th><th>總預約</th><th>到店率</th><th>取消</th><th>👑</th><th>🔥</th><th>🟢</th><th>⚠️</th></tr></thead><tbody>${pRows}</tbody></table></div></div>`;
+      <div class="tw"><table class="t" style="min-width:1050px"><thead><tr><th>分店</th><th>人員</th><th>職稱</th><th>每日基本目標</th><th>上班日</th><th>基本目標數</th><th>預約數</th><th>預約率</th><th>實際到店</th><th>總預約</th><th>到店率</th><th>取消</th><th>👑</th><th>🔥</th><th>🟢</th><th>⚠️</th></tr></thead><tbody>${pRows}</tbody></table></div></div>`;
   $('#bkSave').onclick = bulkSave;
   $('#bkXlsx').onclick = () => { try{ exportBulkXlsx(); toast('Excel 已下載'); }catch(e){ console.error(e); toast('匯出失敗：' + e.message); } };
 }
@@ -1303,15 +1329,8 @@ function archResultHtml(r){
     <td class="bold ${rcls(p.v,p.tg)}">${pct(p.v,p.tg)}</td><td>${p.a}/${p.ad}</td><td class="bold" style="color:var(--green)">${pct(p.a,p.ad)}</td>
     <td class="n">${p.c}</td><td>${p.ch||'·'}</td><td>${p.o||'·'}</td><td>${p.m||'·'}</td><td>${p.w||'·'}</td></tr>`; }).join('');
   return `<div style="margin-top:14px"><h2 style="font-size:1.05rem">🏬 ${esc(r.store)}　${r.ym.replace('-','年')}月 <small>${r.ym}-01 ～ ${r.through}（建檔於 ${esc((r.savedAt||'').slice(0,10))}）</small></h2>
-    <div class="kpis">
-      <div class="kpi book"><div class="lb">預約率（預約數 ÷ 目標）</div><div class="big ${rcls(t.valid,t.target)}">${pct(t.valid,t.target)}</div>
-        <div class="sub">預約數 <b>${t.valid}</b>（含取消單 ${t.cancel}）／ 目標 <b>${t.target}</b>${t.sa||t.oo ? `<br>其中店帳號 ${t.sa} 筆、不在人員表者 ${t.oo} 筆，也計入整間店` : ''}</div></div>
-      <div class="kpi arr"><div class="lb">到店率（實際到店 ÷ 總預約，含取消）</div><div class="big">${pct(t.arrived,t.arrDen)}</div>
-        <div class="sub">實際到店 <b>${t.arrived}</b> ／ 總預約 <b>${t.arrDen}</b></div></div>
-      <div class="kpi meta"><div class="lb">人力與取消</div><div class="big">${t.workDays} <span style="font-size:1rem;font-weight:500">人天</span></div>
-        <div class="sub">計算人員 ${r.people.length} 位　取消單 ${t.cancel} 筆</div></div>
-    </div>
-    <div class="tw" style="margin-top:12px"><table class="t" style="min-width:900px"><thead><tr><th>人員</th><th>職稱</th><th>每日目標</th><th>上班日</th><th>目標數</th><th>預約數</th><th>預約率</th><th>到店</th><th>到店率</th><th>其中取消</th><th>👑 冠軍</th><th>🔥 超標</th><th>🟢 達標</th><th>⚠️ 警示</th></tr></thead>
+    ${storeKpisHtml(r.store, t, r.ym + '-01', r.through, '')}
+    <div class="tw" style="margin-top:12px"><table class="t" style="min-width:900px"><thead><tr><th>人員</th><th>職稱</th><th>每日基本目標</th><th>上班日</th><th>基本目標數</th><th>預約數</th><th>預約率</th><th>到店</th><th>到店率</th><th>其中取消</th><th>👑 冠軍</th><th>🔥 超標</th><th>🟢 達標</th><th>⚠️ 警示</th></tr></thead>
       <tbody>${rows}</tbody>
       <tfoot><tr><td>整間店</td><td></td><td></td><td>${t.workDays}</td><td>${t.target}</td><td>${t.valid}</td><td class="${rcls(t.valid,t.target)}">${pct(t.valid,t.target)}</td><td>${t.arrived}/${t.arrDen}</td><td>${pct(t.arrived,t.arrDen)}</td><td>${t.cancel}</td><td colspan="4"></td></tr></tfoot></table></div>
     <p class="hint" style="margin-top:8px">這是建檔當時的整月結果（用當時的班表與目標算出），只含整月與各人彙總；要看每日明細或自訂區間，請自行上傳該月預約明細。</p></div>`;
@@ -1372,7 +1391,7 @@ async function renderBulkArchive(){
       <div class="tw"><table class="t" style="min-width:820px"><thead><tr><th>分店</th><th>月數</th><th>人數</th><th>預約數</th><th>目標</th><th>預約率</th><th>實際到店</th><th>總預約</th><th>到店率</th><th>取消</th></tr></thead><tbody>${sRows}</tbody>
       <tfoot><tr><td>六店合計</td><td></td><td>${A.sum.n}</td><td>${A.sum.valid}</td><td>${A.sum.target}</td><td>${pct(A.sum.valid,A.sum.target)}</td><td>${A.sum.arrived}</td><td>${A.sum.arrDen}</td><td>${pct(A.sum.arrived,A.sum.arrDen)}</td><td>${A.sum.cancel}</td></tr></tfoot></table></div></div>
     <div class="card"><h2>👥 ${B.year} 年度所有人員總表 <small>共 ${A.list.length} 人（同一人在不同分店分開列）</small></h2>
-      <div class="tw"><table class="t" style="min-width:1080px"><thead><tr><th>分店</th><th>人員</th><th>職稱</th><th>出現月數</th><th>上班日</th><th>目標數</th><th>預約數</th><th>預約率</th><th>實際到店</th><th>總預約</th><th>到店率</th><th>取消</th><th>👑</th><th>🔥</th><th>🟢</th><th>⚠️</th></tr></thead><tbody>${pRows}</tbody></table></div></div>`
+      <div class="tw"><table class="t" style="min-width:1080px"><thead><tr><th>分店</th><th>人員</th><th>職稱</th><th>出現月數</th><th>上班日</th><th>基本目標數</th><th>預約數</th><th>預約率</th><th>實際到店</th><th>總預約</th><th>到店率</th><th>取消</th><th>👑</th><th>🔥</th><th>🟢</th><th>⚠️</th></tr></thead><tbody>${pRows}</tbody></table></div></div>`
       : '<div class="card empty"><p class="hint">這一年還沒有儲存的每月資料。</p></div>'}`;
   $('#bkYear').onchange = e => { B.year = e.target.value; B.off = new Set(); renderBulkArchive(); };
   el.querySelectorAll('[data-bkm]').forEach(c => c.onchange = () => { if(c.checked) B.off.delete(c.dataset.bkm); else B.off.add(c.dataset.bkm); renderBulkArchive(); });
@@ -1383,16 +1402,16 @@ async function renderBulkArchive(){
 }
 function exportAnnualXlsx(A){
   const y = S.bulk.year, rate = (a,b) => b > 0 ? a/b : '';
-  const head = ['分店','人員','職稱','出現月數','上班日','目標數','預約數(含取消)','預約率','實際到店','總預約(含取消)','到店率','其中取消','冠軍(天)','超標(天)','達標(天)','警示(天)'];
+  const head = ['分店','人員','職稱','出現月數','上班日','基本目標數','預約數(含取消)','預約率','實際到店','總預約(含取消)','到店率','其中取消','冠軍(天)','超標(天)','達標(天)','警示(天)'];
   const a1 = [[`${y} 年度人員總表（含 ${A.months.map(m => +m + '月').join('、')}）`], [], head];
   A.list.forEach(p => a1.push([p.store, p.name, p.title, p.months, p.wd, p.tg, p.v, rate(p.v,p.tg), p.a, p.ad, rate(p.a,p.ad), p.c, p.ch, p.o, p.m, p.w]));
-  a1.push([], ['預約率 = 預約數（含取消）÷（每日目標 × 上班日）；到店率 = 實際到店 ÷ 總預約（含取消）。數字為各月存檔加總。']);
+  a1.push([], ['預約率 = 預約數（含取消）÷（每日基本目標 × 上班日）；到店率 = 實際到店 ÷ 總預約（含取消）。數字為各月存檔加總。']);
   const ws1 = XLSX.utils.aoa_to_sheet(a1); ws1['!cols'] = [11,12,12,9,8,8,14,9,9,14,9,9,9,9,9,9].map(w => ({wch:w}));
   const a2 = [[`${y} 年度各店彙總`], [], ['分店','月數','人數','預約數(含取消)','目標','預約率','實際到店','總預約(含取消)','到店率','其中取消','備註']];
   A.stores.forEach(x => a2.push([x.store, x.months, x.n, x.valid, x.target, rate(x.valid,x.target), x.arrived, x.arrDen, rate(x.arrived,x.arrDen), x.cancel, x.partial ? `含未滿月 ${x.partial} 個月` : '']));
   const m = A.sum; a2.push(['六店合計','',m.n,m.valid,m.target,rate(m.valid,m.target),m.arrived,m.arrDen,rate(m.arrived,m.arrDen),m.cancel,'']);
   const ws2 = XLSX.utils.aoa_to_sheet(a2); ws2['!cols'] = [11,8,8,14,9,9,10,14,9,9,16].map(w => ({wch:w}));
-  const a3 = [[`${y} 每月明細`], [], ['月份','分店','人員','職稱','每日目標','上班日','目標數','預約數(含取消)','預約率','實際到店','總預約(含取消)','到店率','其中取消','冠軍(天)','超標(天)','達標(天)','警示(天)','存檔計至']];
+  const a3 = [[`${y} 每月明細`], [], ['月份','分店','人員','職稱','每日基本目標','上班日','基本目標數','預約數(含取消)','預約率','實際到店','總預約(含取消)','到店率','其中取消','冠軍(天)','超標(天)','達標(天)','警示(天)','存檔計至']];
   for(let mo = 1; mo <= 12; mo++){ const ms = pad(mo); if(S.bulk.off.has(ms)) continue;
     STORES.forEach(st => { const r = S.mstat[`${st}|${y}-${ms}`]; if(!r) return;
       TITLE_ORDER.forEach(t => r.people.filter(p => p.title === t).forEach(p => a3.push([`${y}-${ms}`, st, p.name, p.title, p.ex && p.ex === p.wd ? '不計目標' : p.thr, p.wd, p.tg, p.v, rate(p.v,p.tg), p.a, p.ad, rate(p.a,p.ad), p.c, p.ch, p.o, p.m, p.w, r.through]))); }); }
@@ -1405,10 +1424,10 @@ function exportAnnualXlsx(A){
 function exportBulkXlsx(){
   const res = S.bulk.res; if(!res) return;
   const rate = (a,b) => b > 0 ? a/b : '';
-  const head = ['分店','人員','職稱','每日目標','上班日','目標數','預約數(含取消)','預約率','實際到店','總預約(含取消)','到店率','其中取消','冠軍(天)','超標(天)','達標(天)','警示(天)'];
+  const head = ['分店','人員','職稱','每日基本目標','上班日','基本目標數','預約數(含取消)','預約率','實際到店','總預約(含取消)','到店率','其中取消','冠軍(天)','超標(天)','達標(天)','警示(天)'];
   const a1 = [[`六店人員總表　${res.start} ～ ${res.end}`, '', `計算範圍：${S.arrivedToToday ? '只計至今天' : '整個區間'}`], [], head];
   res.people.forEach(p => a1.push([p.store, p.name, p.title, p.exDays && p.exDays === p.workDays ? '不計目標' : p.thr, p.workDays, p.target, p.valid, rate(p.valid,p.target), p.arrived, p.arrDen, rate(p.arrived,p.arrDen), p.cancel, p.champ, p.over, p.met, p.warn]));
-  a1.push([], ['預約率 = 預約數（含取消）÷（每日目標 × 上班日）；到店率 = 實際到店 ÷ 總預約（含取消）。']);
+  a1.push([], ['預約率 = 預約數（含取消）÷（每日基本目標 × 上班日）；到店率 = 實際到店 ÷ 總預約（含取消）。']);
   const ws1 = XLSX.utils.aoa_to_sheet(a1); ws1['!cols'] = [11,12,12,9,8,8,14,9,9,14,9,9,9,9,9,9].map(w => ({wch:w}));
   const h2 = ['分店','人數','預約數(含取消)','目標','預約率','實際到店','總預約(含取消)','到店率','其中取消','備註'];
   const a2 = [[`各店彙總　${res.start} ～ ${res.end}`], [], h2];
@@ -1435,11 +1454,11 @@ function exportPeopleXlsx(){
   const [st,en] = getRange(), R = compute(S.store, st, en), t = R.tot;
   const rate = (a,b) => b > 0 ? a/b : '';
   const list = [...R.people].sort((a,b) => (b.target>0 ? b.valid/b.target : -1) - (a.target>0 ? a.valid/a.target : -1));
-  const head = ['人員','職稱','每日目標','上班日','目標數','預約數(含取消)','預約率','實際到店','總預約(含取消)','到店率','其中取消','冠軍(天)','超標(天)','達標(天)','警示(天)'];
+  const head = ['人員','職稱','每日基本目標','上班日','基本目標數','預約數(含取消)','預約率','實際到店','總預約(含取消)','到店率','其中取消','冠軍(天)','超標(天)','達標(天)','警示(天)'];
   const aoa = [[`${S.store}　人員達成`], [`區間：${st} ～ ${en}`, '', `計算範圍：${S.arrivedToToday ? '只計至今天' : '整個區間'}`], [], head];
   list.forEach(p => aoa.push([p.name, p.title, p.exDays && p.exDays === p.workDays ? '不計目標' : p.thr, p.workDays, p.target, p.valid, rate(p.valid,p.target), p.arrived, p.arrDen, rate(p.arrived,p.arrDen), p.cancel, p.champ, p.over, p.met, p.warn]));
   aoa.push(['整間店','','',t.workDays,t.target,t.valid,rate(t.valid,t.target),t.arrived,t.arrDen,rate(t.arrived,t.arrDen),t.cancel,'','','','']);
-  aoa.push([]); aoa.push([`預約率 = 預約數（含取消）÷（每日目標 × 上班日）；到店率 = 實際到店 ÷ 總預約（含取消）。整間店合計含店帳號 ${t.sa.valid} 筆、不在人員表者 ${t.oo.valid} 筆。`]);
+  aoa.push([]); aoa.push([`預約率 = 預約數（含取消）÷（每日基本目標 × 上班日）；到店率 = 實際到店 ÷ 總預約（含取消）。整間店合計含店帳號 ${t.sa.valid} 筆、不在人員表者 ${t.oo.valid} 筆。`]);
   const ws = XLSX.utils.aoa_to_sheet(aoa);
   ws['!cols'] = [12,12,9,8,8,14,9,9,14,9,9,9,9,9,9].map(w => ({wch:w}));
   const first = 4, last = 4 + list.length;           // 資料列（0 起算）含整間店合計

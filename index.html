@@ -49,6 +49,7 @@ button{font-family:inherit;cursor:pointer}
 .kpi .lb{font-size:.85rem;color:var(--muted);margin-bottom:4px}
 .kpi .big{font-size:2.3rem;font-weight:800;line-height:1.1}
 .kpi .sub{font-size:.82rem;color:var(--muted);margin-top:6px;line-height:1.55}
+.kpi.store{background:#FFF4DA;border-color:#E6C267}
 .kpi.book .big{color:var(--blue)}
 .kpi.arr .big{color:var(--green)}
 .kpi.meta .big{color:var(--dark);font-size:1.6rem}
@@ -258,12 +259,12 @@ function isClosedDay(d){
 }
 function bizDays(a,b){ return a > b ? 0 : listDates(a,b).filter(d => !isClosedDay(d)).length; }
 const weekTarget = st => { const x = S.settings && S.settings.weekTargets && S.settings.weekTargets[st]; return typeof x === 'number' && x > 0 ? x : 0; };
-/* 整間店四張指標卡：目標預約達成率／基本預約達成率／到店率／平均每日服務客數 */
+/* 整間店四張指標卡：店營運預約目標達成率／基本預約達成率／到店率／平均每日服務客數 */
 function storeKpisHtml(st, t, start, end, arrNote){
   const bd = bizDays(start, end), wk = weekTarget(st), mt = wk ? wk / 6 * bd : 0;
   const extra = (t.sa && t.sa.valid) || (t.oo && t.oo.valid) ? `<br>其中店帳號 ${t.sa.valid} 筆、不在人員表者 ${t.oo.valid} 筆，也計入整間店` : '';
   return `<div class="kpis">
-    <div class="kpi book"><div class="lb">目標預約達成率（預約數 ÷ 月預約目標）${arrNote}</div>
+    <div class="kpi store"><div class="lb">店營運預約目標達成率（預約數 ÷ 月預約目標）${arrNote}</div>
       <div class="big ${rcls(t.valid,mt)}">${pct(t.valid,mt)}</div>
       <div class="sub">${wk ? `預約數 <b>${t.valid}</b>（含取消單 ${t.cancel}）／ 月預約目標 <b>${Math.round(mt)}</b>${extra}<br>月預約目標 = 週預約指標 ${wk} ÷ 6 × 營業日 ${bd} 天` : '尚未設定本店「週預約指標」，請到管理頁設定'}</div></div>
     <div class="kpi book"><div class="lb">基本預約達成率（預約數 ÷ 基本目標）${arrNote}</div>
@@ -274,7 +275,7 @@ function storeKpisHtml(st, t, start, end, arrNote){
       <div class="sub">實際到店 <b>${t.arrived}</b> ／ 總預約 <b>${t.arrDen}</b>（含取消單）</div></div>
     <div class="kpi meta"><div class="lb">平均每日服務客數${arrNote}</div>
       <div class="big">${bd > 0 ? (Math.round(t.arrived / bd * 10) / 10) : '—'} <span style="font-size:1rem;font-weight:500">位／天</span></div>
-      <div class="sub">實際到店 <b>${t.arrived}</b> ÷ 營業日 <b>${bd}</b> 天<br>營業日 = 週一至週六，扣除除夕～初四</div></div>
+      <div class="sub">實際到店 <b>${t.arrived}</b> ÷ 營業日 <b>${bd}</b> 天</div></div>
   </div>`;
 }
 
@@ -739,7 +740,7 @@ function renderTargets(){
       <div class="tw"><table class="t cfg" style="min-width:760px"><thead><tr><th></th>${STORES.map(s=>`<th>${s}</th>`).join('')}</tr></thead><tbody>
         <tr><td class="bold">週預約指標</td>${STORES.map(s => `<td><input type="number" min="0" step="1" data-w="${s}" value="${weekTarget(s) || ''}" placeholder="未設定"></td>`).join('')}</tr>
         <tr><td class="n">換算單日</td>${STORES.map(s => `<td class="n">${weekTarget(s) ? (Math.round(weekTarget(s)/6*10)/10) : '—'}</td>`).join('')}</tr></tbody></table></div>
-      <p class="hint" style="margin-top:8px">分析頁的「目標預約達成率」＝ 區間預約數 ÷（週預約指標 ÷ 6 × 營業日）。營業日 = 週一至週六，每年除夕～初四全店公休不計。留空表示尚未設定。</p></div>
+      <p class="hint" style="margin-top:8px">分析頁的「店營運預約目標達成率」＝ 區間預約數 ÷（週預約指標 ÷ 6 × 營業日）。營業日 = 週一至週六，每年除夕～初四全店公休不計。留空表示尚未設定。</p></div>
     <div class="tw"><table class="t cfg" style="min-width:760px"><thead><tr><th>職稱</th>${STORES.map(s=>`<th>${s}</th>`).join('')}<th>整列套用</th></tr></thead><tbody>
     ${TITLES.map(t => `<tr><td class="bold">${t}${t==='店副理'?'<br><span class="hint">僅計算名單內人員</span>':''}</td>
       ${STORES.map(s => `<td><input type="number" min="0" step="0.5" data-s="${s}" data-t="${t}" value="${st.targets[s][t]}"></td>`).join('')}

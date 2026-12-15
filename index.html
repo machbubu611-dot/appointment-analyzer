@@ -4,7 +4,10 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>諮詢預約率・到店率分析</title>
-<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<link rel="preconnect" href="https://www.gstatic.com" crossorigin>
+<link rel="modulepreload" href="https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js">
+<link rel="modulepreload" href="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js">
+<script defer src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <style>
 :root{
   --bg:#F8F3F3;--card:#fff;--p:#9D6B6B;--pl:#F6EDED;--s:#C89F9F;--dark:#634343;--text:#3E3030;
@@ -287,8 +290,8 @@ const Storage = (() => {
       if(FIREBASE_CONFIG){
         try{
           const V='10.12.2';
-          const app = await import(`https://www.gstatic.com/firebasejs/${V}/firebase-app.js`);
-          fsApi = await import(`https://www.gstatic.com/firebasejs/${V}/firebase-firestore.js`);
+          const [app, fa] = await Promise.all([import(`https://www.gstatic.com/firebasejs/${V}/firebase-app.js`), import(`https://www.gstatic.com/firebasejs/${V}/firebase-firestore.js`)]);
+          fsApi = fa;
           fsdb = fsApi.getFirestore(app.initializeApp(FIREBASE_CONFIG));
           mode = 'cloud';
         }catch(e){ console.warn('Firebase 初始化失敗，改用本機儲存', e); initError = e.message || String(e); mode='local'; }
@@ -1263,17 +1266,21 @@ async function bulkRun(){
 
 /* ---------- 查看已建檔的完整月份（不用重新上傳） ---------- */
 S.arch = S.arch || { store:'', ym:'', loaded:false, loading:false };
-async function archLoad(){
-  const A = S.arch; if(A.loaded || A.loading) return; A.loading = true;
-  try{ const y = new Date().getFullYear(); await loadMstat(String(y)); await loadMstat(String(y-1)); A.loaded = true; }catch(e){ console.warn(e); }
-  A.loading = false;
+async function archLoad(st){
+  const A = S.arch; A.done = A.done || {}; if(A.done[st]) return A.done[st];
+  const y = new Date().getFullYear(), jobs = [];
+  [y, y-1].forEach(yy => { for(let m = 1; m <= 12; m++){ const ym = `${yy}-${pad(m)}`, k = st + '|' + ym;
+    jobs.push(Storage.get(mkey(st, ym)).then(v => { S.mstat[k] = v || null; }).catch(e => { console.warn(e); })); } });
+  return A.done[st] = Promise.all(jobs);
 }
 function archMonths(st){ return Object.keys(S.mstat).filter(k => k.startsWith(st+'|') && S.mstat[k] && S.mstat[k].complete).map(k => k.split('|')[1]).sort().reverse(); }
 async function renderArchBox(force){
   const el = $('#archBox'); if(!el) return; const A = S.arch;
-  if(!A.loaded){ if(!force && el.dataset.built) return; el.dataset.built = '1';
-    el.innerHTML = '<div class="card"><p class="hint">載入已建檔的月份資料…</p></div>'; await archLoad(); }
   if(!A.store) A.store = S.store || STORES[0];
+  if(!(A.done && A.done[A.store])){ el.dataset.built = '1'; const keep = A.store;
+    el.innerHTML = '<div class="card"><h2>📚 已建檔月份查詢</h2><p class="hint">載入已建檔的月份資料…</p></div>'; await archLoad(keep); if(A.store !== keep) return; }
+  else if(!force && el.dataset.built && el.firstChild && !A.dirty) return;
+  A.dirty = false;
   const ms = archMonths(A.store);
   if(A.ym && !ms.includes(A.ym)) A.ym = '';
   const rec = A.ym ? S.mstat[A.store + '|' + A.ym] : null;
@@ -1284,9 +1291,9 @@ async function renderArchBox(force){
       ${rec ? '<button class="btn ghost sm" id="arClose">收起</button>' : ''}
       <span class="hint">進行中的月份尚未建檔，請用上方「上傳預約明細 Excel」自行分析。</span></div>
     ${rec ? archResultHtml(rec) : ''}</div>`;
-  $('#arSt').onchange = e => { A.store = e.target.value; A.ym = ''; renderArchBox(); };
-  $('#arYm').onchange = e => { A.ym = e.target.value; renderArchBox(); };
-  const c = $('#arClose'); if(c) c.onclick = () => { A.ym = ''; renderArchBox(); };
+  $('#arSt').onchange = e => { A.store = e.target.value; A.ym = ''; A.dirty = true; renderArchBox(); };
+  $('#arYm').onchange = e => { A.ym = e.target.value; A.dirty = true; renderArchBox(); };
+  const c = $('#arClose'); if(c) c.onclick = () => { A.ym = ''; A.dirty = true; renderArchBox(); };
 }
 function archResultHtml(r){
   const t = r.tot, ppl = [...r.people].sort((a,b) => TITLE_ORDER.indexOf(a.title) - TITLE_ORDER.indexOf(b.title) || (b.tg>0 ? b.v/b.tg : -1) - (a.tg>0 ? a.v/a.tg : -1));
@@ -1592,9 +1599,8 @@ function route(){
 window.addEventListener('hashchange', route);
 (async function init(){
   try{ await Storage.init(); } catch(e){ console.error(e); }
-  try{ await Promise.all(STORES.map(loadStoreCfg)); }catch(e){ console.warn(e); }
-  try{ await loadSettings(); }
-  catch(e){ console.error(e); S.settings = defaultSettings(); S.loadErr = e.message || String(e); }
+  const st = loadSettings().catch(e => { console.error(e); S.settings = defaultSettings(); S.loadErr = e.message || String(e); });
+  await Promise.all([st, ...STORES.map(x => loadStoreCfg(x).catch(e => console.warn(e)))]);
   route();
 })();
 </script>

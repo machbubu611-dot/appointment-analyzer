@@ -670,15 +670,16 @@ function dailyHtml(R){
     <div class="dtool"><button class="btn ghost sm" data-exp="1">全部展開</button><button class="btn ghost sm" data-exp="0">全部收合</button></div>
     ${R.days.length ? R.days.map(d => dayHtml(d,today)).join('') : '<div class="empty">此區間沒有預約資料</div>'}</div>`;
 }
+const setMode = m => { S.mode = m; S.arrivedToToday = (m === 'month'); };   // 整月預設「只計至今天」；每週／自訂區間預設「整個區間」（仍可手動切換）
 function bindMain(){
-  document.querySelectorAll('#modeSeg button').forEach(b => b.onclick = () => { S.mode = b.dataset.m; refresh(); });
+  document.querySelectorAll('#modeSeg button').forEach(b => b.onclick = () => { setMode(b.dataset.m); refresh(); });
   const on = (id,fn) => { const e = $(id); if(e) e.onchange = fn; };
   on('#monthSel', e => { S.month = e.target.value; refresh(); });
   on('#weekSel', e => { S.week = e.target.value; refresh(); });
   on('#cStart', e => { S.start = e.target.value; if(S.end && S.end < S.start) S.end = S.start; refresh(); });
   on('#cEnd', e => { S.end = e.target.value; if(S.start && S.end < S.start) S.start = S.end; refresh(); });
   document.querySelectorAll('#arrSeg button').forEach(b => b.onclick = () => { S.arrivedToToday = b.dataset.a === '1'; refresh(); });
-  document.querySelectorAll('tr[data-week]').forEach(tr => tr.onclick = () => { S.mode = 'week'; S.week = tr.dataset.week; refresh(); window.scrollTo({top:0,behavior:'smooth'}); });
+  document.querySelectorAll('tr[data-week]').forEach(tr => tr.onclick = () => { setMode('week'); S.week = tr.dataset.week; refresh(); window.scrollTo({top:0,behavior:'smooth'}); });
   document.querySelectorAll('[data-chip]').forEach(b => b.onclick = e => { e.preventDefault(); showCust(S.chips[+b.dataset.chip]); });
   document.querySelectorAll('[data-exp]').forEach(b => b.onclick = () => document.querySelectorAll('details.day').forEach(d => d.open = b.dataset.exp === '1'));
 }
@@ -704,7 +705,7 @@ $('#fileInput').addEventListener('change', async e => {
     S.rows = rows; S.fileName = f.name;
     const hit = STORES.find(s => f.name.includes(s)) || STORES.find(s => f.name.includes(s.slice(2)));
     if(hit) S.store = hit;
-    S.start = S.end = ''; S.month = ''; S.week = '';
+    S.start = S.end = ''; S.month = ''; S.week = ''; setMode('month');
     buildPeriods();
     if(hit) saveRoster(hit, rows);
     $('#fileStatus').textContent = `${f.name}（${rows.length} 筆${bad ? `，${bad} 筆日期無法辨識已略過` : ''}）${hit ? '' : '　⚠ 檔名找不到分店，請手動選擇'}`;

@@ -608,6 +608,13 @@ function weeklyHtml(){
       <td class="bold ${rcls(r.valid,r.target)}">${pct(r.valid,r.target)}</td><td>${r.arrived}</td><td class="bold" style="color:var(--green)">${pct(r.arrived,r.arrDen)}</td></tr>`).join('')}
     </tbody></table></div></div>`;
 }
+function periodBanner(R){
+  const today = todayStr(), clip = S.arrivedToToday && R.end > today;
+  const mode = S.mode === 'month' ? '整月' : S.mode === 'week' ? '每週' : '自訂區間';
+  const rng = `${R.start} ～ ${R.end}`;
+  const note = clip ? `（只計至 ${R.effEnd}）` : '';
+  return `<div class="period" style="margin:2px 0 10px;padding:8px 12px;border-radius:10px;background:#FFF4DA;border:1px solid #E6C267;font-weight:700;color:var(--dark)">📅 ${esc(S.store)}　${mode}　資料區間：${rng}<span style="font-weight:500">${note}</span></div>`;
+}
 function peopleHtml(R){
   const list = [...R.people].sort((a,b) => (b.target>0 ? b.valid/b.target : -1) - (a.target>0 ? a.valid/a.target : -1));
   const t = R.tot;
@@ -618,7 +625,8 @@ function peopleHtml(R){
       <div class="bar"><i class="${rcls(p.valid,p.target)}" style="width:${p.target>0?Math.min(100,p.valid/p.target*100):0}%"></i></div></td>
     <td>${p.arrived}/${p.arrDen}</td><td class="bold" style="color:var(--green)">${pct(p.arrived,p.arrDen)}</td>
     <td class="n">${p.cancel}</td><td>${p.champ||'·'}</td><td>${p.over||'·'}</td><td>${p.met||'·'}</td><td>${p.warn||'·'}</td></tr>`).join('');
-  return `<div class="card" id="peopleCard"><h2>👥 人員達成 <small>預約率 = 區間預約數（含取消）÷（職稱每日基本目標 × 上班日）；到店率 = 實際到店 ÷ 總預約（含取消）</small><span style="margin-left:auto;display:flex;gap:8px" data-html2canvas-ignore="true"><button class="btn ghost sm" id="savePeopleXlsx">📊 匯出 Excel</button><button class="btn ghost sm" id="savePeoplePng">📷 存成圖片</button></span></h2><div class="tw"><table class="t">
+  return `<div class="card" id="peopleCard"><h2>👥 人員達成 <small>預約率 = 區間預約數（含取消）÷（職稱每日基本目標 × 上班日）；到店率 = 實際到店 ÷ 總預約（含取消）</small><span style="margin-left:auto;display:flex;gap:8px" data-html2canvas-ignore="true"><button class="btn ghost sm" id="savePeopleXlsx">📊 匯出 Excel</button><button class="btn ghost sm" id="savePeoplePng">📷 存成圖片</button></span></h2>
+    ${periodBanner(R)}<div class="tw"><table class="t">
     <thead><tr><th>人員</th><th>職稱</th><th>每日基本目標</th><th>上班日</th><th>基本目標數</th><th>預約數</th><th>預約率</th><th>到店</th><th>到店率</th><th>其中取消</th><th>👑 冠軍</th><th>🔥 超標</th><th>🟢 達標</th><th>⚠️ 警示</th></tr></thead>
     <tbody>${body || '<tr><td colspan="14" class="n" style="padding:24px">此區間沒有可計算的人員</td></tr>'}</tbody>
     <tfoot><tr><td>整間店</td><td></td><td></td><td>${t.workDays}</td><td>${t.target}</td><td>${t.valid}</td><td class="${rcls(t.valid,t.target)}">${pct(t.valid,t.target)}</td>

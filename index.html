@@ -596,7 +596,7 @@ function warningsHtml(R){
 function summaryHtml(R){
   const t = R.tot, today = todayStr();
   const arrNote = S.arrivedToToday && R.end > today ? `（計至 ${mmdd(today)}）` : '';
-  return `<div class="card"><h2>🏬 ${esc(S.store)} 整間店 <small>${R.start} ～ ${R.end}</small></h2>
+  return `<div class="card" id="sumCard"><h2>🏬 ${esc(S.store)} 整間店 <small>${R.start} ～ ${R.end}</small></h2>
   ${storeKpisHtml(S.store, t, R.start, R.effEnd || R.end, arrNote)}</div>`;
 }
 function weeklyHtml(){
@@ -1452,11 +1452,13 @@ function exportBulkXlsx(){
 }
 /* ---------- 區塊存成圖片 ---------- */
 function loadScript(src){ return new Promise((ok,ng) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => ng(new Error('載入失敗：' + src)); document.head.appendChild(s); }); }
-async function saveCardPng(el, label, fname){
+async function saveCardPng(el, label, fname, topId){
   if(!window.html2canvas) await loadScript('https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js');
   const w = Math.max(el.scrollWidth, el.querySelector('.tw') ? el.querySelector('.tw').scrollWidth + 40 : 0);
   const cv = await html2canvas(el, { scale: 2, backgroundColor: '#ffffff', useCORS: true, width: w, windowWidth: w + 40,
     onclone: (doc, c) => { c.style.width = w + 'px'; c.style.boxShadow = 'none'; c.querySelectorAll('.tw').forEach(x => { x.style.overflow = 'visible'; x.style.maxHeight = 'none'; });
+      const top = topId && doc.getElementById(topId);
+      if(top){ const cp = top.cloneNode(true); cp.removeAttribute('id'); cp.style.cssText = 'box-shadow:none;margin:0 0 14px;border:1px solid #eadada'; c.insertBefore(cp, c.firstChild); }
       const cap = doc.createElement('div'); cap.style.cssText = 'font-size:14px;color:#7a6a6a;margin:0 0 10px;font-weight:600'; cap.textContent = label; c.insertBefore(cap, c.firstChild); } });
   await new Promise(r => cv.toBlob(b => { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = fname; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); r(); }, 'image/png'));
 }
@@ -1480,7 +1482,7 @@ document.addEventListener('click', async e => {
   if(e.target.closest('#savePeopleXlsx')){ try{ exportPeopleXlsx(); toast('Excel 已下載'); }catch(err){ console.error(err); toast('匯出失敗：' + (err.message||err)); } return; }
   const b = e.target.closest('#savePeoplePng'); if(!b) return;
   const [st,en] = getRange(), label = `${S.store}　人員達成　${st} ～ ${en}`;
-  try{ busy('產生圖片中…'); await saveCardPng($('#peopleCard'), label, `人員達成_${S.store}_${st}_${en}.png`); busy(''); toast('圖片已下載'); }
+  try{ busy('產生圖片中…'); await saveCardPng($('#peopleCard'), label, `人員達成_${S.store}_${st}_${en}.png`, 'sumCard'); busy(''); toast('圖片已下載'); }
   catch(err){ busy(''); console.error(err); toast('存圖失敗：' + (err.message||err)); }
 });
 

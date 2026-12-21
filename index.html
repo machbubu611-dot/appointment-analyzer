@@ -779,14 +779,35 @@ function renderTargets(){
     try{ await Storage.set('settings', next); S.settings = next; toast('已儲存'); renderTargets(); }catch(e){ console.error(e); toast('儲存失敗：'+e.message); }
   };
 }
-function renderOverrides(){
-  const rows = STORES.map((st,i) => { const c = getCfg(st), tk = Object.keys(c.targets), pk = Object.keys(c.people);
-    const tx = TITLE_ORDER.filter(t => t in c.targets).map(t => `${t} <b>${c.targets[t]}</b>（預設 ${hqThr(st,t)}）`).join('、') || '<span class="n">跟隨總部預設</span>';
-    const px = pk.map(n => { const p = c.people[n]; return esc(n) + '：' + [typeof p.target==='number' ? '個人目標 '+p.target : '', p.exempt ? '暫不計目標' : ''].filter(Boolean).join('、'); }).join('；') || '<span class="n">無</span>';
-    return `<tr><td class="bold">${st}</td><td style="text-align:left">${tx}</td><td style="text-align:left">${px}</td>
-      <td><button class="btn ghost sm" data-rst="t:${i}" ${tk.length?'':'disabled'}>還原職稱目標</button> <button class="btn ghost sm" data-rst="p:${i}" ${pk.length?'':'disabled'}>清除個人調整</button></td></tr>`; }).join('');
-  $('#ovrCard').innerHTML = `<h2>🏬 各店主管自訂狀況 <small>主管在「目標設定」頁改過的內容；按「還原」就回到你的預設</small></h2>
-    <div class="tw"><table class="t" style="min-width:760px"><thead><tr><th>分店</th><th>職稱目標（已自訂）</th><th>個人調整</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+async function renderOverrides(){
+  const card = $('#ovrCard'); if(!card.dataset.ready) card.innerHTML = '<h2>🏬 各店目前設定狀況</h2><p class="hint">載入各店設定…</p>';
+  const pplAll = await Promise.all(STORES.map(st => storePeople(st).catch(() => new Map())));
+  const fmtT = x => x ? esc(String(x).slice(0,10)) : '—';
+  const secs = STORES.map((st,i) => {
+    const c = getCfg(st), ppl = pplAll[i], tk = Object.keys(c.targets), pk = Object.keys(c.people);
+    const wk = weekTarget(st), nEx = pk.filter(n => c.people[n].exempt).length, nPt = pk.filter(n => typeof c.people[n].target === 'number').length;
+    const shown = new Set();
+    const trs = TITLE_ORDER.map(t => {
+      const hq = hqThr(st,t), eff = getThr(st,t), custom = typeof c.targets[t] === 'number' && c.targets[t] !== hq;
+      const names = [...ppl.entries()].filter(([n,tt]) => tt === t).map(([n]) => n);
+      const chips = names.map(n => { shown.add(n); const pc = personCfg(st,n);
+        if(pc.exempt) return `<span class="pill" style="background:#eee;color:#888" title="暫不計目標">${esc(n)}：不計目標</span>`;
+        if(typeof pc.target === 'number') return `<span class="pill" style="background:#FFF4DA;color:#8a5a00" title="個人目標">${esc(n)}：個人 <b>${pc.target}</b></span>`;
+        return `<span class="pill">${esc(n)}：${eff}</span>`; }).join(' ') || '<span class="n">（此職稱目前無人員）</span>';
+      return `<tr><td class="bold">${t}</td><td>${hq}</td><td class="bold" style="color:${custom?'#8a5a00':'inherit'}">${eff}</td>
+        <td>${custom ? '<span class="pill" style="background:#FFF4DA;color:#8a5a00">主管自訂</span>' : '<span class="n">跟隨總部</span>'}</td><td style="text-align:left">${chips}</td></tr>`; }).join('');
+    const orphan = pk.filter(n => !shown.has(n)).map(n => { const p = c.people[n]; return esc(n) + '：' + [typeof p.target==='number' ? '個人目標 '+p.target : '', p.exempt ? '暫不計目標' : ''].filter(Boolean).join('、'); });
+    return `<div class="ovs" style="border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:14px">
+      <div style="display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;margin-bottom:8px">
+        <h3 style="margin:0;font-size:1.1rem">${st}</h3>
+        <span>📈 週預約指標：${wk ? `<b>${wk}</b>（單日 ${Math.round(wk/6*10)/10}）` : '<span class="n">未設定</span>'}</span>
+        <span>自訂職稱目標 <b>${tk.filter(t => c.targets[t] !== hqThr(st,t)).length}</b> 個</span><span>個人目標 <b>${nPt}</b> 人</span><span>暫不計目標 <b>${nEx}</b> 人</span>
+        <span class="n">主管最後修改：${fmtT(c.updatedAt)}</span>
+        <span style="margin-left:auto"><button class="btn ghost sm" data-rst="t:${i}" ${tk.length?'':'disabled'}>還原職稱目標</button> <button class="btn ghost sm" data-rst="p:${i}" ${pk.length?'':'disabled'}>清除個人調整</button></span></div>
+      <div class="tw"><table class="t" style="min-width:760px"><thead><tr><th>職稱</th><th>總部預設</th><th>本店目前</th><th>狀態</th><th>人員（每日基本目標）</th></tr></thead><tbody>${trs}</tbody></table></div>
+      ${orphan.length ? `<p class="hint" style="margin-top:6px">另有不在目前名單／班表的個人調整：${orphan.join('；')}</p>` : ''}</div>`; }).join('');
+  card.dataset.ready = '1';
+  card.innerHTML = `<h2>🏬 各店目前設定狀況 <small>各店「每日基本目標」、週預約指標與主管的個人調整一次看完；人員來自近月班表與記住的名單；按「還原」就回到你的預設</small></h2>${secs}`;
   $('#ovrCard').querySelectorAll('[data-rst]').forEach(b => b.onclick = async () => {
     const [k,i] = b.dataset.rst.split(':'), st = STORES[+i];
     if(!confirm(k==='t' ? `把「${st}」的職稱目標全部還原為總部預設？` : `清除「${st}」所有個人目標與暫不計目標的設定？`)) return;

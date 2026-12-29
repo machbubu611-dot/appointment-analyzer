@@ -151,7 +151,7 @@ table.cfg input[type=number]{width:74px;text-align:center}
 <div id="viewMain">
   <div class="topbar">
     <div class="brand">📊 諮詢預約率・到店率分析</div>
-    <label class="btn">📂 上傳預約明細 Excel<input type="file" id="fileInput" accept=".xlsx,.xls,.csv" hidden></label>
+    <label class="btn">📂 上傳預約明細 Excel<input type="file" id="fileInput" accept=".xlsx,.xls,.csv" multiple hidden></label>
     <select id="storeSel" title="分店"></select>
     <span class="status" id="fileStatus">請先上傳預約明細表</span>
     <span class="mode-tag" id="storageTagMain"></span>
@@ -698,17 +698,28 @@ function showCust(r){
  * 上傳預約表
  * ===================================================================== */
 $('#fileInput').addEventListener('change', async e => {
-  const f = e.target.files[0]; if(!f) return;
+  const files = [...e.target.files]; if(!files.length) return;
   try{
-    const { rows, bad } = parseWorkbook(await f.arrayBuffer());
-    if(!rows.length){ toast('讀不到預約資料，請確認表頭有「預約日期」'); return; }
-    S.rows = rows; S.fileName = f.name;
-    const hit = STORES.find(s => f.name.includes(s)) || STORES.find(s => f.name.includes(s.slice(2)));
+    const detect = n => STORES.find(s => n.includes(s)) || STORES.find(s => n.includes(s.slice(2)));
+    const hits = [...new Set(files.map(f => detect(f.name)).filter(Boolean))];
+    if(hits.length > 1){ toast('一次只能合併同一家店的檔案，這幾個檔名對到不同分店：' + hits.join('、')); e.target.value = ''; return; }
+    files.sort((a,b) => a.name.localeCompare(b.name));
+    const keyOf = r => [r.id, r.phone, r.date, r.time, r.consultant, r.g, r.h, r.name, r.treat].join('|');
+    let rows = [], bad = 0, dup = 0, prev = new Set();
+    for(const f of files){
+      const one = parseWorkbook(await f.arrayBuffer()); bad += one.bad;
+      if(!one.rows.length){ toast(`「${f.name}」讀不到預約資料，請確認表頭有「預約日期」`); e.target.value = ''; return; }
+      const add = one.rows.filter(r => { if(prev.has(keyOf(r))){ dup++; return false; } return true; });   // 不同檔案重複的同一筆只算一次
+      add.forEach(r => prev.add(keyOf(r))); rows = rows.concat(add);
+    }
+    S.rows = rows; S.fileName = files.map(f => f.name).join('、');
+    const hit = hits[0];
     if(hit) S.store = hit;
     S.start = S.end = ''; S.month = ''; S.week = ''; setMode('month');
     buildPeriods();
     if(hit) saveRoster(hit, rows);
-    $('#fileStatus').textContent = `${f.name}（${rows.length} 筆${bad ? `，${bad} 筆日期無法辨識已略過` : ''}）${hit ? '' : '　⚠ 檔名找不到分店，請手動選擇'}`;
+    const nm = files.length > 1 ? `${files.length} 個檔案合併（${S.span.min} ～ ${S.span.max}）` : files[0].name;
+    $('#fileStatus').textContent = `${nm}（${rows.length} 筆${dup ? `，跨檔重複 ${dup} 筆已略過` : ''}${bad ? `，${bad} 筆日期無法辨識已略過` : ''}）${hit ? '' : '　⚠ 檔名找不到分店，請手動選擇'}`;
     await refresh();
   }catch(err){ console.error(err); toast('檔案讀取失敗：' + err.message); }
   e.target.value = '';

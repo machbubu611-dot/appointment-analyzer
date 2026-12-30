@@ -1089,7 +1089,10 @@ const Reader = (() => {
               n -= ulN; bhh = yy - mny + 1; fill = n/(bw*bhh); ulMark = true; } } }
         const cand = n >= 45*k2 && bw >= 7*k && bhh >= 7*k && bw/bhh > .7 && bw/bhh < 1.4;   // 外型像圓點／文字的候選（實心圓 vs「休」字改用填滿率分，見下方）
         let mark = '';
-        if(dn >= 10*k2) mark = dn >= 52*k2 ? 'case' : ((dmxy - dmny + 1) <= 3.6*k && (dmxx - dmnx + 1) >= 6*k) ? 'ul' : 'tri';   // 公事包(上班，不計目標) / 底線(上班，只是時間調整) / 三角形(休)       // 三角形(休) / 公事包(上班)
+        const dw = dmxx - dmnx + 1, dh = dmxy - dmny + 1;
+        const blackDot = dn >= 52*k2 && dw >= 6*k && dh >= 6*k && dw/dh > .75 && dw/dh < 1.35 && dn/(dw*dh) > .6 && n < dn*.5;   // 實心黑點＝一般上班（只是班別時間不同），不是公事包
+        if(blackDot) mark = 'blk';
+        else if(dn >= 10*k2) mark = dn >= 52*k2 ? 'case' : ((dmxy - dmny + 1) <= 3.6*k && (dmxx - dmnx + 1) >= 6*k) ? 'ul' : 'tri';   // 公事包(上班，不計目標) / 底線(上班，只是時間調整) / 三角形(休)       // 三角形(休) / 公事包(上班)
         if(!mark && ulMark) mark = 'ul';
         cells.push({ cand, fill, mark }); marks.push(mark); inkCells.push(n > 12*k2 || dn >= 10*k2 ? 1 : 0);
       }
@@ -1110,7 +1113,7 @@ const Reader = (() => {
       if(cut > 0){ const lo = fills.slice(0,cut), hi = fills.slice(cut), m1 = lo.reduce((a,b)=>a+b,0)/lo.length, m2 = hi.reduce((a,b)=>a+b,0)/hi.length;
         if(m2 - m1 > .12) thr = Math.min(.84, Math.max(.74, (fills[cut-1] + fills[cut]) / 2)); }
     }
-    rows.forEach(r => { r.work = r.cells.map(c => c.mark === 'case' ? 2 : (c.cand && c.fill >= thr && c.mark !== 'tri') ? 1 : 0); });
+    rows.forEach(r => { r.work = r.cells.map(c => c.mark === 'blk' ? 1 : c.mark === 'case' ? 2 : (c.cand && c.fill >= thr && c.mark !== 'tri') ? 1 : 0); });
     return { cv, rows, nameX0, nameX1: Math.round(left) - 3, N, s, warns };
   }
 

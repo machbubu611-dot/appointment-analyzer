@@ -266,6 +266,7 @@ function storeKpisHtml(st, t, start, end, arrNote){
   return `<div class="kpis">
     <div class="kpi store"><div class="lb">店營運預約目標達成率（預約數 ÷ 月預約目標）${arrNote}</div>
       <div class="big ${rcls(t.valid,mt)}">${pct(t.valid,mt)}</div>
+      ${wk ? (() => { const gap = Math.round(mt - t.valid); return gap > 0 ? `<div style="margin:2px 0 4px;font-weight:700;color:#B83A2E">預約缺口 ${gap} 筆</div>` : `<div style="margin:2px 0 4px;font-weight:700;color:#15803D">已超出目標 ${-gap} 筆</div>`; })() : ''}
       <div class="sub">${wk ? `預約數 <b>${t.valid}</b>（含取消單 ${t.cancel}）／ 月預約目標 <b>${Math.round(mt)}</b>${extra}<br>月預約目標 = 週預約指標 ${wk} ÷ 6 × 營業日 ${bd} 天` : '尚未設定本店「週預約指標」，請到管理頁設定'}</div></div>
     <div class="kpi book"><div class="lb">基本預約達成率（預約數 ÷ 基本目標）${arrNote}</div>
       <div class="big ${rcls(t.valid,t.target)}">${pct(t.valid,t.target)}</div>
@@ -275,7 +276,8 @@ function storeKpisHtml(st, t, start, end, arrNote){
       <div class="sub">實際到店 <b>${t.arrived}</b> ／ 總預約 <b>${t.arrDen}</b>（含取消單）</div></div>
     <div class="kpi meta"><div class="lb">平均每日服務客數${arrNote}</div>
       <div class="big">${bd > 0 ? (Math.round(t.arrived / bd * 10) / 10) : '—'} <span style="font-size:1rem;font-weight:500">位／天</span></div>
-      <div class="sub">實際到店 <b>${t.arrived}</b> ÷ 營業日 <b>${bd}</b> 天</div></div>
+      <div class="sub">實際到店 <b>${t.arrived}</b> ÷ 營業日 <b>${bd}</b> 天
+        <div style="margin-top:8px;padding-top:8px;border-top:1px dashed #d9c3c3"><span style="color:var(--text)">每日平均服務人力</span>　<b style="font-size:1.25rem;color:var(--dark)">${bd > 0 && t.workDays ? (Math.round(t.workDays / bd * 10) / 10) : '—'}</b> 人／天<br>上班人天 <b>${t.workDays || 0}</b> ÷ 營業日 <b>${bd}</b> 天</div></div></div>
   </div>`;
 }
 

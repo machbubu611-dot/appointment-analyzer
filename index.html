@@ -156,6 +156,7 @@ table.cfg input[type=number]{width:74px;text-align:center}
     <span class="status" id="fileStatus">請先上傳預約明細表</span>
     <span class="mode-tag" id="storageTagMain"></span>
     <button type="button" class="btn ghost" id="goTargets">🎯 目標設定</button>
+    <button type="button" class="btn ghost" id="goSched">🗓 班表調整</button>
     <button type="button" class="btn ghost" id="goAdmin">⚙ 管理</button>
   </div>
   <div id="archBox"></div>
@@ -168,9 +169,22 @@ table.cfg input[type=number]{width:74px;text-align:center}
     <div class="brand">🎯 目標設定</div>
     <select id="tStoreSel" title="分店"></select>
     <span class="mode-tag" id="storageTagT"></span>
+    <button type="button" class="btn ghost" id="goSched2">🗓 班表調整</button>
     <button type="button" class="btn ghost" id="goMain2">← 回到分析頁</button>
   </div>
   <div id="targetsBody"></div>
+</div>
+
+<!-- ============ 班表調整頁（店主管使用，免密碼；調整總部已建立的班表） ============ -->
+<div id="viewSched" hidden>
+  <div class="topbar">
+    <div class="brand">🗓 班表調整</div>
+    <select id="sStoreSel" title="分店"></select>
+    <span class="mode-tag" id="storageTagS"></span>
+    <button type="button" class="btn ghost" id="goTargets2">🎯 目標設定</button>
+    <button type="button" class="btn ghost" id="goMain3">← 回到分析頁</button>
+  </div>
+  <div id="schedBody"></div>
 </div>
 
 <!-- ============ 管理頁 ============ -->
@@ -1337,6 +1351,41 @@ async function bulkRun(){
   $('#bkXlsx').onclick = () => { try{ exportBulkXlsx(); toast('Excel 已下載'); }catch(e){ console.error(e); toast('匯出失敗：' + e.message); } };
 }
 
+
+/* ---------- 班表調整頁（店主管）：叫出總部已建立的班表，自行校對與儲存 ---------- */
+async function renderSchedPage(){
+  if(!S.sStore) S.sStore = S.store || STORES[0];
+  if(!S.sMonth) S.sMonth = (S.month || todayStr().slice(0,7));
+  const st = S.sStore; $('#sStoreSel').innerHTML = STORES.map(x => `<option ${x===st?'selected':''}>${x}</option>`).join('');
+  $('#storageTagS').textContent = Storage.mode === 'cloud' ? '☁ 雲端同步' : '💾 本機儲存'; $('#storageTagS').className = 'mode-tag ' + (Storage.mode === 'cloud' ? 'cloud' : '');
+  const body = $('#schedBody'); body.innerHTML = '<div class="card"><p class="hint">載入班表…</p></div>';
+  const t = new Date(), mons = [];
+  for(let i = -11; i <= 2; i++){ const d = new Date(t.getFullYear(), t.getMonth() + i, 1); mons.push(`${d.getFullYear()}-${pad(d.getMonth()+1)}`); }
+  await Promise.all(mons.map(m => loadSched(st, m)));
+  const has = mons.filter(m => effSched(st, m));
+  if(!has.includes(S.sMonth) && has.length && !S.sMonthPicked) S.sMonth = has[has.length-1] >= todayStr().slice(0,7) ? todayStr().slice(0,7) : has[has.length-1];
+  await loadSched(st, S.sMonth);
+  const ym = S.sMonth, ef = effSched(st, ym), rec = S.sched[schedKey(st, ym)];
+  const imgs = ef ? await getImages(rec) : [];
+  body.innerHTML = `<div class="card"><h2>${st}　班表 <small>調整後的上班日會直接影響該月的目標與預約率；總部建立的班表可在這裡微調</small></h2>
+    <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:14px">
+      <label>月份 <input type="month" id="sMonthSel" value="${ym}"></label>
+      <span class="hint">已建立班表的月份：</span>
+      ${has.length ? has.map(m => `<button class="btn ${m===ym?'':'ghost'} sm" data-sm="${m}">${m.replace('-','/')}</button>`).join(' ') : '<span class="n">（此分店尚無班表）</span>'}
+    </div>
+    ${ef ? `<div class="kpis" style="grid-template-columns:repeat(3,1fr)">
+        <div class="kpi meta"><div class="lb">班表人數</div><div class="big">${ef.staff.length} <span style="font-size:1rem;font-weight:500">人</span></div></div>
+        <div class="kpi meta"><div class="lb">上班人天（本月）</div><div class="big">${ef.staff.reduce((a,p) => a + p.work.slice(0, monthDays(ym)).filter(v => v >= 1).length, 0)}</div></div>
+        <div class="kpi meta"><div class="lb">最後儲存</div><div class="big" style="font-size:1.05rem">${rec && rec.savedAt ? esc(localDate(rec.savedAt)) : '—'}</div><div class="sub">${ef.seed ? '內建班表，尚待校對' : (imgs.length ? '附 ' + imgs.length + ' 張班表截圖可對照' : '')}</div></div></div>
+      <div style="margin-top:14px"><button class="btn" id="sEdit">✏ 開啟校對班表</button>
+      <span class="hint" style="margin-left:10px">點格子切換 ●／休；Shift＋點切換 💼（上班但當天不計目標）。改完按「確認」存檔。</span></div>`
+    : `<div class="alert warn2">${ym.replace('-','年')}月 尚未建立班表。請聯絡總部先上傳該月班表截圖後，再回到這裡調整。</div>`}
+    <p class="hint" style="margin-top:12px">已建檔的月份統計（首頁「已建檔月份查詢」）是建檔當時的結果，不會因為這裡的調整自動改變；需要更新請通知總部重新建檔。</p></div>`;
+  $('#sStoreSel').onchange = e => { S.sStore = e.target.value; S.sMonthPicked = false; renderSchedPage(); };
+  $('#sMonthSel').onchange = e => { if(e.target.value){ S.sMonth = e.target.value; S.sMonthPicked = true; renderSchedPage(); } };
+  body.querySelectorAll('[data-sm]').forEach(b => b.onclick = () => { S.sMonth = b.dataset.sm; S.sMonthPicked = true; renderSchedPage(); });
+  if($('#sEdit')) $('#sEdit').onclick = () => openEditor(st, ym);
+}
 /* ---------- 查看已建檔的完整月份（不用重新上傳） ---------- */
 S.arch = S.arch || { store:'', ym:'', loaded:false, loading:false };
 async function archLoad(st){
@@ -1627,7 +1676,8 @@ function renderEditor(){
     const rec = { ...(S.sched[schedKey(E2.store,E2.ym)]||{}), store:E2.store, ym:E2.ym, staff, savedAt:new Date().toISOString() };
     try{ await Storage.set(schedKey(E2.store,E2.ym), rec); S.sched[schedKey(E2.store,E2.ym)] = rec; toast('班表已儲存');
       document.querySelectorAll('.overlay.show').forEach(o => o.classList.remove('show'));
-      if(S.adminOK && !$('#viewAdmin').hidden) renderSchedTab(); }
+      if(S.adminOK && !$('#viewAdmin').hidden) renderSchedTab();
+      if(!$('#viewSched').hidden) renderSchedPage(); }
     catch(err){ console.error(err); toast('儲存失敗：'+err.message); }
   };
 }
@@ -1651,6 +1701,10 @@ function renderStorageTag(){
 function go(h){ if(location.hash === h || (!h && !location.hash)) route(); else location.hash = h; }
 $('#goAdmin').onclick = () => go('#admin');
 $('#goTargets').onclick = () => go('#targets');
+$('#goSched').onclick = () => go('#sched');
+$('#goSched2').onclick = () => go('#sched');
+$('#goTargets2').onclick = () => go('#targets');
+$('#goMain3').onclick = () => go('');
 $('#goMain').onclick = () => go('');
 $('#goMain2').onclick = () => go('');
 $('#testConn').onclick = async () => {
@@ -1659,10 +1713,10 @@ $('#testConn').onclick = async () => {
 };
 function route(){
   document.querySelectorAll('.overlay.show').forEach(o => o.classList.remove('show'));
-  const adm = location.hash === '#admin', tg = location.hash === '#targets';
-  $('#viewMain').hidden = adm || tg; $('#viewAdmin').hidden = !adm; $('#viewTargets').hidden = !tg;
+  const adm = location.hash === '#admin', tg = location.hash === '#targets', sc = location.hash === '#sched';
+  $('#viewMain').hidden = adm || tg || sc; $('#viewAdmin').hidden = !adm; $('#viewTargets').hidden = !tg; $('#viewSched').hidden = !sc;
   renderStorageTag();
-  if(adm) renderAdmin(); else if(tg) renderTargetsPage(); else { S.adminOK = false; refresh(); }
+  if(adm) renderAdmin(); else if(tg) renderTargetsPage(); else if(sc) renderSchedPage(); else { S.adminOK = false; refresh(); }
 }
 window.addEventListener('hashchange', route);
 (async function init(){
